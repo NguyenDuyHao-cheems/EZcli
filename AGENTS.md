@@ -87,3 +87,12 @@ Safety is checked twice: once at generation (application) and again at execution
 ## rule by Hao
 
 - cập nhật docs khi sửa phần liên quan.
+
+## PA traceability (mandatory)
+
+- Before coding, read `implement_plan.md`, `matrix_check.md` and the relevant PA requirements. Identify task IDs and PA IDs.
+- Every PR changing implementation, tests or PA documents MUST update the affected rows in `matrix_check.md` in the same PR; if none are affected, explain why in the PR description.
+- Record status, code path/symbol, verification command or test ID, actual result, commit/PR reference and date. Never mark Verified/PASS without executed evidence. Use NOT RUN when unavailable.
+- Add missing requirement rows when discovered; preserve traceability and report PA conflicts as blockers rather than silently changing requirements.
+- Downgrade status on regressions. Reviewers must check matrix accuracy and evidence before merge. At release, review TC01–10 and unresolved blockers.
+- Follow the task dependencies and DoD in `implement_plan.md`; do not bypass safety checks to satisfy a test.
