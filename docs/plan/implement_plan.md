@@ -6,7 +6,7 @@
 
 | Thành viên | Vai trò | Phạm vi |
 |---|---|---|
-| Hào | Technical lead | Domain, core, CI, tích hợp |
+| Hào | Technical lead | Domain, core, tích hợp |
 | Hà | Data & History | JSON, config, history, fuzzy search |
 | Hạnh | Safety & Alias | Rules, alias CRUD |
 | Dương | TUI & Integration | Textual, UI, acceptance |
@@ -16,9 +16,9 @@
 | Foundation | 12–14/12 | PA baseline, schema/interface được review |
 | Implementation | 15–19/12 | Module và unit tests sẵn sàng |
 | Integration | 20–23/12 | UC01–03 tích hợp |
-| Testing & Release | 24–26/12 | TC01–10 có kết quả, CI xanh, demo |
+| Testing & Release | 24–26/12 | TC01–10 có kết quả, demo |
 
-Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_check.md](matrix_check.md). Không coi test chưa chạy là PASS. FR11/plugin mở rộng là stretch; không làm chậm UC01–03. Nếu tài liệu PA mâu thuẫn, ghi blocker và thống nhất trước khi sửa. Họp ngắn hằng ngày; review tại mỗi exit gate. DoD chung: review, test, lint/type check liên quan, không bypass safety, matrix có bằng chứng.
+Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_check.md](matrix_check.md). Không coi test chưa chạy là PASS. FR11/plugin mở rộng là stretch; không làm chậm UC01–03. Nếu tài liệu PA mâu thuẫn, ghi blocker và thống nhất trước khi sửa. Họp ngắn hằng ngày; review tại mỗi exit gate. DoD chung: review, test, lint/type check liên quan, không bypass safety, matrix có bằng chứng. Dự án không sử dụng CI; các kiểm tra chất lượng được chạy thủ công theo lệnh đã thống nhất.
 
 ## 2. Task từng thành viên
 
@@ -27,10 +27,9 @@ Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_chec
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
 | HAO-01 | 14/12 | PA01–04, audit | PA baseline, domain models, interfaces | Schema và contract được cả nhóm review; tài liệu PA đúng phiên bản có trong repo | Đồng bộ tài liệu, thống nhất schema và interface trước khi code |  |
-| HAO-02 | 15/12 | CI, AGENTS.md | CI dev, quy trình PR | CI chạy cho PR vào dev; không bỏ quality gate | Sửa CI và quy trình tích hợp |  |
 | HAO-03 | 18/12 | Domain, context, execution | Context snapshot, ExecutionResult | Đủ trường PA03; đo duration; test timeout và confirmation | Mở rộng context và execution | HAO-01 |
 | HAO-04 | 21/12 | Storage, safety, execution | CommandService thống nhất | Một pipeline; không chạy khi blocked hoặc chưa xác nhận; lưu đúng một lần; giữ explanation | Điều phối core và loại bỏ ghi trùng | HAO-03, HA-03, HANH-02 |
-| HAO-05 | 26/12 | PR, matrix, test results | Release candidate, README, demo | CI xanh; TC01–10 có bằng chứng hoặc blocker rõ; benchmark NFR01 | Review tích hợp, nghiệm thu và release | HAO-04, HA-05, HANH-05, DUONG-05 |
+| HAO-05 | 26/12 | PR, matrix, test results | Release candidate, README, demo | TC01–10 có bằng chứng hoặc blocker rõ; kiểm tra thủ công đạt; benchmark NFR01 | Review tích hợp, nghiệm thu và release | HAO-04, HA-05, HANH-05, DUONG-05 |
 
 ### Hà
 
