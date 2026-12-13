@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ezcli.application import CommandService
+from ezcli.context import get_environment_context
 from ezcli.domain.models import (
     ExecutionStatus,
     GeneratedCommand,
@@ -21,14 +22,22 @@ def test_prepare_command_returns_safe_result(tmp_path: Path) -> None:
         command="ls -la",
     )
 
-    with patch.object(
-        service._llm_client,
-        "generate",
-        return_value=LLMResult(success=True, content=generated.command),
-    ) as mock_generate:
+    snapshot = get_environment_context()
+    with (
+        patch(
+            "ezcli.application.get_environment_context", return_value=snapshot
+        ) as capture,
+        patch.object(
+            service._llm_client,
+            "generate",
+            return_value=LLMResult(success=True, content=generated.command),
+        ) as mock_generate,
+    ):
         prepared = service.prepare_command("list files")
 
-    mock_generate.assert_called_once()
+    capture.assert_called_once_with()
+    mock_generate.assert_called_once_with("list files", snapshot.prompt_context())
+    assert prepared.context is snapshot
     assert prepared.generated == generated
     assert prepared.safety.level == SafetyLevel.SAFE
 

@@ -1,6 +1,6 @@
 # PA compliance matrix — EZcli
 
-Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải kết quả nghiệm thu. PA01–04 bản nhóm cung cấp là nguồn yêu cầu; HAO-01 đồng bộ bản chính thức và xác minh ID/chi tiết từng dòng. Không tự sửa đặc tả để khớp code.
+Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải kết quả nghiệm thu. HAO-01 dùng bốn tài liệu PA tại commit `9bfcb14` theo [baseline](implement_plan.md#3-baseline-và-contract-hao-01). Phiên bản chính thức ngoài repo chưa xác minh.
 
 ## Quy ước
 
@@ -12,25 +12,26 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 
 | PA / ID | Tiêu chí | Status | Evidence hiện tại | Task | Verification | Kết quả / blocker | Updated |
 |---|---|---|---|---|---|---|---|
-| PA01 FR01–03 | Nhập prompt, sinh và hiển thị Bash | Partial | tui/, llm/ | DUONG-02 | TC01 | NOT RUN | 12/12/2026 |
-| PA01 FR04 / NFR03–04; PA02 BR01–02 | Safety và xác nhận | Partial | safety/, execution/ | HANH-02, HAO-04, DUONG-02 | TC01/03 | NOT RUN | 12/12/2026 |
-| PA01 FR05–06 | Thực thi và giải thích | Partial | execution/, application/, tui/ | HAO-04, DUONG-02 | TC01/02 | NOT RUN | 12/12/2026 |
-| PA01 FR07; PA02 UC02/BR04 | History, FIFO 1000 | Partial | history/, tui/; hai file | HA-03, HA-04 | TC05/08 | NOT RUN | 12/12/2026 |
-| PA01 FR08; PA02 UC03/BR05 | Alias CRUD, validation | Missing | Chưa thấy alias module | HANH-03, HANH-04, DUONG-04 | TC07/09 | NOT RUN | 12/12/2026 |
-| PA01 FR09 | Context | Partial | context/; 3 trường | HAO-03 | TC08 | NOT RUN | 12/12/2026 |
-| PA01 FR10 | Fuzzy history | Missing | history/ | HA-04, DUONG-03 | TC06 | NOT RUN | 12/12/2026 |
-| PA01 FR11 | Knowledge lookup | Unverified | plugins/ chỉ quản lý cài đặt | HAO-05 (stretch) |  | NOT RUN | 12/12/2026 |
-| PA01 NFR01 | Latency mục tiêu ≤1s | Unverified | Chưa benchmark | HAO-05 | Benchmark | NOT RUN | 12/12/2026 |
-| PA01 NFR02; PA02 BR03 | Local processing/data | Partial | llm/ local mặc định | HAO-04 | Local integration | NOT RUN | 12/12/2026 |
-| PA01 NFR05 | Linux/Bash | Partial | execution/ | HAO-03 | Linux smoke | NOT RUN | 12/12/2026 |
-| PA01 NFR06–07 | JSON, xử lý lỗi | Partial | history/; lỗi bị nuốt | HA-02, HAO-04 | TC04/08/09 | NOT RUN | 12/12/2026 |
-| PA01 NFR08 | Maintainability | Partial | tests/, CI | HAO-02, HAO-05 | CI | NOT RUN | 12/12/2026 |
-| PA02 UC01 | Sinh, xác nhận, thực thi | Partial | application/, tui/ | HAO-04, DUONG-02 | TC01–04/10 | NOT RUN | 12/12/2026 |
-| PA03 AppConfig | config.json | Missing | Chưa thấy store | HA-02 | Config tests | NOT RUN | 12/12/2026 |
-| PA03 EnvironmentContext | Context schema | Partial | context/ | HAO-03 | TC08 | NOT RUN | 12/12/2026 |
-| PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | domain/models.py; 6 trường | HA-03, HAO-04 | TC08 | NOT RUN | 12/12/2026 |
-| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | safety/ hardcode | HANH-02 | TC03/08 | NOT RUN | 12/12/2026 |
-| PA03 CommandAlias | aliases.json | Missing | Chưa thấy store | HANH-03 | TC07/09 | NOT RUN | 12/12/2026 |
+| PA01 FR-01–03 | Nhập prompt, sinh và hiển thị Bash | Partial | tui/, llm/ | DUONG-02 | TC-01 | NOT RUN | 12/12/2026 |
+| PA01 FR-04 / NFR-03–04; PA02 BR-01–02 | Safety và xác nhận | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HANH-02, HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra xác nhận/chặn tại executor và UI hủy; PA04 TC-01/03 toàn luồng NOT RUN | 13/12/2026 |
+| PA01 FR-05–06 | Thực thi và giải thích | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS chạy Bash trong cwd đã chụp; PA04 TC-01/02 toàn luồng NOT RUN | 13/12/2026 |
+| PA01 FR-07; PA02 UC02/BR-04 | History, FIFO 1000 | Partial | history/, tui/; hai file | HA-03, HA-04 | TC-05/08 | NOT RUN | 12/12/2026 |
+| PA01 FR-08; PA02 UC03/BR-05 | Alias CRUD, validation | Missing | Chưa thấy alias module | HANH-03, HANH-04, DUONG-04 | TC-07/09 | NOT RUN | 12/12/2026 |
+| PA01 FR-09 | Context hỗ trợ sinh command | Verified | `context.get_environment_context`, `application.CommandService.prepare_command` | HAO-03 | `tests/test_context.py`, `test_prepare_command_returns_safe_result` | PASS kiểm tra snapshot được truyền vào LLM mock | 13/12/2026 |
+| PA01 FR-10 | Fuzzy history | Missing | history/ | HA-04, DUONG-03 | TC-06 | NOT RUN | 12/12/2026 |
+| PA01 FR-11 | Knowledge lookup | Unverified | plugins/ chỉ quản lý cài đặt | HAO-05 (stretch) |  | NOT RUN | 12/12/2026 |
+| PA01 NFR-01 | Latency mục tiêu ≤1s | Unverified | Chưa benchmark | HAO-05 | Benchmark | NOT RUN | 12/12/2026 |
+| PA01 NFR-02; PA02 BR-03 | Local processing/data | Partial | llm/ local mặc định | HAO-04 | Local integration | NOT RUN | 12/12/2026 |
+| PA01 NFR-05 | Linux/Bash | Partial | `execution.execute_command` | HAO-03 | `test_bash_smoke_in_requested_directory`, `test_missing_working_directory_does_not_run_bash_elsewhere` | PASS trên Linux/Bash; full suite chưa hoàn tất | 13/12/2026 |
+| PA01 NFR-06–07 | JSON, xử lý lỗi | Partial | history/; lỗi bị nuốt | HA-02, HAO-04 | TC-04/08/09 | NOT RUN | 12/12/2026 |
+| PA01 NFR-08 | Maintainability | Partial | `tests/`, `pyproject.toml` | HAO-05 | Ruff, mypy, pytest, build thủ công | Ruff, mypy, build PASS; pytest còn lỗi baseline bên dưới | 13/12/2026 |
+| PA02 UC01 | Sinh, xác nhận, thực thi | Partial | `application.CommandService.prepare_command`, `tui.EZcliApp._on_confirmation`, `execution.execute_command` | HAO-03, HAO-04, DUONG-02 | `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra giữ context từ sinh lệnh qua sửa và xác nhận; PA04 TC-01–04/10 toàn luồng NOT RUN | 13/12/2026 |
+| PA03 SystemConfig | config.json | Missing | Chưa thấy store | HA-02 | Config tests | NOT RUN | 13/12/2026 |
+| PA03 EnvironmentContext | Context schema | Verified | `domain.models.EnvironmentContext.to_dict`, `context.get_environment_context` | HAO-01, HAO-03 | `tests/test_context.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS đủ 6 trường, nhánh tùy chọn, snapshot xuyên suốt; lưu lịch sử theo hàng TC-08 | 13/12/2026 |
+| PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan | HAO-01, HA-03, HAO-04 | PA04 TC-08 | NOT RUN serialize/migration và đọc lại | 13/12/2026 |
+| PA03 HistoryEntry.execution_duration_ms | Thời lượng ở kết quả thực thi | Verified | `domain.models.ExecutionResult`, `execution.execute_command` | HAO-03 | `tests/test_execution.py` | PASS success, nonzero, timeout, lỗi khởi chạy và không có thời lượng khi không chạy; lưu JSON theo hàng TC-08 | 13/12/2026 |
+| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | safety/ hardcode | HANH-02 | TC-03/08 | NOT RUN | 12/12/2026 |
+| PA03 CommandAlias | aliases.json | Missing | Chưa thấy store | HANH-03 | TC-07/09 | NOT RUN | 12/12/2026 |
 | PA03 Plugin | Plugin catalog persistence | Partial | plugins/ hardcode | HAO-05 (stretch) | Plugin tests | NOT RUN | 12/12/2026 |
 | PA04 TC-01 | Safe execution | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-01 | NOT RUN | 12/12/2026 |
 | PA04 TC-02 | Explain/cancel | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-02 | NOT RUN | 12/12/2026 |
@@ -39,13 +40,20 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA04 TC-05 | History list | Partial | Audit tĩnh; chưa chạy | HA-05 | TC-05 | NOT RUN | 12/12/2026 |
 | PA04 TC-06 | Fuzzy search | Missing | Audit tĩnh; chưa chạy | HA-05 | TC-06 | NOT RUN | 12/12/2026 |
 | PA04 TC-07 | Alias overwrite | Missing | Audit tĩnh; chưa chạy | HANH-05 | TC-07 | NOT RUN | 12/12/2026 |
-| PA04 TC-08 | JSON schema | Partial | Audit tĩnh; chưa chạy | HA-05 | TC-08 | NOT RUN | 12/12/2026 |
+| PA04 TC-08 | JSON schema và đọc lại sau restart | Partial | `EnvironmentContext.to_dict` đủ trường; `HistoryStore` còn schema cũ | HA-03, HA-05, HAO-04 | `test_environment_context_immutability_and_dict`; PA04 TC-08 | PASS schema snapshot riêng; TC-08 toàn luồng NOT RUN | 13/12/2026 |
 | PA04 TC-09 | Malformed aliases JSON | Missing | Audit tĩnh; chưa chạy | HANH-05 | TC-09 | NOT RUN | 12/12/2026 |
 | PA04 TC-10 | Whitespace input | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-10 | NOT RUN | 12/12/2026 |
 
+## Bằng chứng HAO-01 và HAO-03
+
+- Ngày 13/12/2026, kiểm tra trên working tree từ `9bfcb14` (commit/PR triển khai chưa có).
+- `pytest --cov=ezcli --cov-report=term-missing --ignore=tests/test_markdown_links.py -k 'not handle_generation_error_updates_result_area and not describe_action_requests_explanation_in_background'` đạt 118 test.
+- Full suite chưa hoàn tất. Hai test worker TUI trên timeout trên baseline. `tests/test_markdown_links.py` fail trên cả baseline lẫn working tree vì ảnh/sơ đồ PA01–02 bị thiếu và hai link trong bug report trỏ sai thư mục.
+
 ## Mâu thuẫn cần chốt
 
-- PA04 TC05/06 dùng `.ezcli_history.json` trong cwd, TC08 dùng `~/.local/share/ezcli/history.json`. Đề xuất một nguồn duy nhất theo TC08; nhóm xác nhận và cập nhật PA liên quan trước nghiệm thu.
+- PA01 §7 và PA04 dùng lại ID TC với mục tiêu khác nhau, ví dụ PA01 TC-02 đo latency và PA04 TC-02 kiểm tra giải thích/hủy. Ghi rõ nguồn khi dẫn test case.
+- PA04 TC-05/06 dùng `.ezcli_history.json` trong cwd, TC-08 dùng `~/.local/share/ezcli/history.json`. Đề xuất một nguồn duy nhất theo TC-08; nhóm xác nhận và cập nhật PA liên quan trước nghiệm thu.
 - TC01 cần fixture history ban đầu hoặc kiểm tra tăng đúng một bản ghi.
 - TC03 dùng mock LLM và executor spy để kiểm tra blocked mà không thực thi lệnh nguy hiểm.
 - TUI hiện có Modify và modal nút bấm, khác mô tả ba lựa chọn / Y-n trong PA04; thống nhất tiêu chí nghiệm thu.

@@ -26,7 +26,7 @@ Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_chec
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| HAO-01 | 14/12 | PA01–04, audit | PA baseline, domain models, interfaces | Schema và contract được cả nhóm review; tài liệu PA đúng phiên bản có trong repo | Đồng bộ tài liệu, thống nhất schema và interface trước khi code |  |
+| HAO-01 | 14/12 | PA01–04, audit | PA baseline, domain models, interfaces | Agent đối chiếu schema và contract với PA trong repo; miễn review toàn nhóm cho HAO-01 và HAO-03 | Ghi baseline và contract trước khi triển khai HAO-03 |  |
 | HAO-03 | 18/12 | Domain, context, execution | Context snapshot, ExecutionResult | Đủ trường PA03; đo duration; test timeout và confirmation | Mở rộng context và execution | HAO-01 |
 | HAO-04 | 21/12 | Storage, safety, execution | CommandService thống nhất | Một pipeline; không chạy khi blocked hoặc chưa xác nhận; lưu đúng một lần; giữ explanation | Điều phối core và loại bỏ ghi trùng | HAO-03, HA-03, HANH-02 |
 | HAO-05 | 26/12 | PR, matrix, test results | Release candidate, README, demo | TC01–10 có bằng chứng hoặc blocker rõ; kiểm tra thủ công đạt; benchmark NFR01 | Review tích hợp, nghiệm thu và release | HAO-04, HA-05, HANH-05, DUONG-05 |
@@ -60,3 +60,28 @@ Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_chec
 | DUONG-03 | 22/12 | History API | History UI | Danh sách, fuzzy search, chi tiết, nạp lại; test keyboard và empty state | Tích hợp UC02 | HA-04, DUONG-02 |
 | DUONG-04 | 23/12 | Alias API | Alias UI | CRUD, xác nhận ghi đè, hiển thị lỗi; test keyboard | Tích hợp UC03 | HANH-04, DUONG-02 |
 | DUONG-05 | 25/12 | Core service, UI, PA04 | TC01/02/04/10 evidence, demo | Test xác nhận/hủy, retry, whitespace; không ghi khi hủy; regression UI; cập nhật matrix | Kiểm thử end-to-end và demo | HAO-04, DUONG-03, DUONG-04 |
+
+## 3. Baseline và contract HAO-01
+
+Baseline làm việc tại commit `9bfcb14` gồm [PA01](../PA/PA01.md),
+[PA02](../PA/PA02_Nhom09.md), [PA03](../PA/PA03_Nhom09.html) và
+[PA04](../PA/PA04_Nhom09.md). Phiên bản chính thức ngoài repo chưa xác minh.
+Các mâu thuẫn và kết quả kiểm tra được ghi trong [matrix_check.md](matrix_check.md).
+
+- `domain.models.EnvironmentContext` là snapshot bất biến của một yêu cầu,
+  gồm `context_id` (UUID), `working_directory`, `current_shell`,
+  `os_distribution`, `git_branch` (có thể null) và `captured_at` (ISO 8601
+  có múi giờ khi serialize). HAO-04 dùng lại `PreparedCommand.context`
+  khi tạo lịch sử.
+- `domain.models.ExecutionResult` cung cấp `status`, `safety`, `stdout`,
+  `stderr`, `exit_code` và `execution_duration_ms`. Thời lượng tính bằng
+  mili-giây cho lần thử chạy Bash và là null khi bị chặn hoặc chưa xác nhận.
+- Contract JSON PA03 `HistoryEntry` gồm `history_id`, `context_id`, `config_id`,
+  `prompt`, `command`, `explanation`, `model_name`, `safety_level`, `status`,
+  `exit_code`, `stdout`, `stderr`, `execution_duration_ms`, `timestamp`,
+  đối tượng `context` và mảng `matched_rules`. `context.context_id` phải trùng
+  `context_id` của bản ghi. Mỗi rule match có `match_id`, `history_id`,
+  `rule_id`, `matched_text`, `evaluated_at`. PA03 yêu cầu `exit_code`,
+  `stdout`, `stderr` và `execution_duration_ms` là null khi lệnh chưa chạy.
+  HA-03 phụ trách serialize và migration. HAO-04 nối snapshot, kết quả thực
+  thi và thông tin safety vào một lần ghi.

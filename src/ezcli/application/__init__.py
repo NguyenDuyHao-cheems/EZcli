@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from ezcli.context import collect_context
+from ezcli.context import get_environment_context
 from ezcli.domain.models import (
+    EnvironmentContext,
     ExecutionStatus,
     GeneratedCommand,
     HistoryEntry,
@@ -22,6 +23,7 @@ class PreparedCommand:
 
     generated: GeneratedCommand
     safety: SafetyResult
+    context: EnvironmentContext | None = None
 
 
 class CommandService:
@@ -39,9 +41,9 @@ class CommandService:
 
     def prepare_command(self, prompt: str) -> PreparedCommand:
         """Generate a command and assess its safety without executing it."""
-        context = collect_context()
+        context = get_environment_context()
 
-        result = self._llm_client.generate(prompt, context)
+        result = self._llm_client.generate(prompt, context.prompt_context())
         if not result.success:
             raise RuntimeError(result.error)
 
@@ -52,6 +54,7 @@ class CommandService:
         return PreparedCommand(
             generated=generated,
             safety=safety,
+            context=context,
         )
 
     def explain_command(self, command: str) -> str:

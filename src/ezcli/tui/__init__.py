@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
@@ -12,7 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static, TextArea
 
 from ezcli.application import CommandService, PreparedCommand
-from ezcli.context import format_shell_path
+from ezcli.context import format_shell_path, get_environment_context
 from ezcli.domain.models import GeneratedCommand, HistoryEntry, SafetyLevel
 from ezcli.execution import execute_command
 from ezcli.history import HistoryStore
@@ -283,13 +284,20 @@ class EZcliApp(App[None]):
         self._last_prompt = prompt
         if result.command:
             safety = check_command(result.command)
+            context = get_environment_context()
             prepared = PreparedCommand(
                 generated=GeneratedCommand(prompt=prompt, command=result.command),
                 safety=safety,
+                context=context,
             )
             self._prepared = prepared
             self.query_one("#prompt", TextArea).disabled = True
-            self._update_result(f"{result.message}\n\nNhấn 'e' để thực thi lệnh này.")
+            directory = format_shell_path(context.working_directory or None)
+            self._update_result(
+                f"{result.message}\n\n"
+                f"Thư mục hiện tại: {directory} ❯\n"
+                "Nhấn 'e' để thực thi lệnh này."
+            )
         else:
             self._prepared = None
             self.query_one("#prompt", TextArea).disabled = False
@@ -301,7 +309,8 @@ class EZcliApp(App[None]):
 
         self.query_one("#prompt", TextArea).disabled = True
 
-        current_dir = format_shell_path()
+        directory = prepared.context.working_directory if prepared.context else ""
+        current_dir = format_shell_path(directory or None)
         safety_level = prepared.safety.level
         if safety_level == SafetyLevel.SAFE:
             color = "green"
@@ -324,13 +333,9 @@ class EZcliApp(App[None]):
         if not command:
             self._update_result("Lệnh không được để trống.")
             return
-        generated = self._prepared.generated
-        updated = PreparedCommand(
-            generated=type(generated)(
-                prompt=generated.prompt,
-                command=command,
-                explanation=generated.explanation,
-            ),
+        updated = replace(
+            self._prepared,
+            generated=replace(self._prepared.generated, command=command),
             safety=check_command(command),
         )
         self._show_result(updated)
@@ -359,7 +364,12 @@ class EZcliApp(App[None]):
             except Exception:
                 pass
 
-        result = execute_command(prepared.generated.command, confirmed=True)
+        directory = prepared.context.working_directory if prepared.context else ""
+        result = execute_command(
+            prepared.generated.command,
+            confirmed=True,
+            cwd=Path(directory) if directory else None,
+        )
 
         try:
             self.service.record_outcome(

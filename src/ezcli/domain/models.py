@@ -48,6 +48,52 @@ class SafetyResult:
 
 
 @dataclass(frozen=True)
+class EnvironmentContext:
+    """Terminal environment captured once for a prepared command."""
+
+    context_id: str
+    working_directory: str
+    current_shell: str
+    os_distribution: str
+    git_branch: str | None
+    captured_at: datetime
+
+    def to_dict(self) -> dict[str, str | None]:
+        """Serialize the snapshot using the PA03 field names."""
+        return {
+            "context_id": self.context_id,
+            "working_directory": self.working_directory,
+            "current_shell": self.current_shell,
+            "os_distribution": self.os_distribution,
+            "git_branch": self.git_branch,
+            "captured_at": self.captured_at.isoformat(),
+        }
+
+    def prompt_context(self) -> dict[str, str]:
+        """Project the environment details needed for command generation."""
+        context = {
+            "current_directory": self.working_directory,
+            "shell": self.current_shell,
+            "operating_system": self.os_distribution,
+        }
+        if self.git_branch is not None:
+            context["git_branch"] = self.git_branch
+        return context
+
+
+@dataclass(frozen=True)
+class ExecutionResult:
+    """Result of a command execution attempt."""
+
+    status: ExecutionStatus
+    safety: SafetyResult
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: int | None = None
+    execution_duration_ms: int | None = None
+
+
+@dataclass(frozen=True)
 class HistoryEntry:
     """A locally stored command operation."""
 

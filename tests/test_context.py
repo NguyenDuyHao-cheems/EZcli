@@ -1,6 +1,8 @@
 """Tests for environment context collection."""
 
+import subprocess
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -9,6 +11,7 @@ from ezcli.context import (
     format_shell_path,
     get_current_directory,
     get_current_shell,
+    get_environment_context,
     get_operating_system,
 )
 
@@ -97,18 +100,75 @@ def test_get_current_directory_fallback_to_root_on_home_error(
 
 
 def test_environment_context_immutability_and_dict() -> None:
-    from ezcli.context import EnvironmentContext, get_environment_context
+    from dataclasses import FrozenInstanceError
+
+    from ezcli.context import EnvironmentContext
+    from ezcli.domain.models import EnvironmentContext as DomainContext
 
     ctx = get_environment_context()
     assert isinstance(ctx, EnvironmentContext)
-    assert isinstance(ctx.current_directory, str)
-    assert isinstance(ctx.operating_system, str)
-    assert isinstance(ctx.shell, str)
+    assert EnvironmentContext is DomainContext
+    assert UUID(ctx.context_id).version == 4
+    assert ctx.context_id != get_environment_context().context_id
+    assert ctx.captured_at.utcoffset() is not None
+    with pytest.raises(FrozenInstanceError):
+        ctx.working_directory = "/"  # type: ignore[misc]
 
-    as_dict = ctx.to_dict()
-    assert as_dict["current_directory"] == ctx.current_directory
-    assert as_dict["shell"] == ctx.shell
-    assert as_dict["operating_system"] == ctx.operating_system
+    assert ctx.to_dict() == {
+        "context_id": ctx.context_id,
+        "working_directory": str(Path.cwd()),
+        "current_shell": ctx.current_shell,
+        "os_distribution": ctx.os_distribution,
+        "git_branch": ctx.git_branch,
+        "captured_at": ctx.captured_at.isoformat(),
+    }
+
+
+def test_environment_context_captures_distribution_and_branch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "platform.freedesktop_os_release", lambda: {"PRETTY_NAME": "Test Linux"}
+    )
+
+    def git(
+        command: list[str], *, cwd: Path, timeout: float, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command == ["git", "symbolic-ref", "--quiet", "--short", "HEAD"]
+        assert cwd == tmp_path
+        assert 0 < timeout <= 1
+        return subprocess.CompletedProcess(command, 0, "test-branch\n", "")
+
+    monkeypatch.setattr("ezcli.context.subprocess.run", git)
+    ctx = get_environment_context()
+    assert ctx.os_distribution == "Test Linux"
+    assert ctx.git_branch == "test-branch"
+    assert ctx.prompt_context()["git_branch"] == "test-branch"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [FileNotFoundError(), subprocess.TimeoutExpired("git", 1), None],
+)
+def test_environment_context_falls_back_without_distribution_or_branch(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception | None
+) -> None:
+    def missing_release() -> dict[str, str]:
+        raise OSError("missing os-release")
+
+    def git(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if failure is not None:
+            raise failure
+        return subprocess.CompletedProcess(command, 1, "", "")
+
+    monkeypatch.setattr("platform.freedesktop_os_release", missing_release)
+    monkeypatch.setattr("ezcli.context.get_operating_system", lambda: "Linux")
+    monkeypatch.setattr("ezcli.context.subprocess.run", git)
+    ctx = get_environment_context()
+    assert ctx.os_distribution == "Linux"
+    assert ctx.git_branch is None
+    assert "git_branch" not in ctx.prompt_context()
 
 
 def test_format_shell_path_home() -> None:
