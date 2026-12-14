@@ -1,0 +1,137 @@
+# HA-01 — Storage contract 
+
+## 1. Đường dẫn
+
+| Thư mục | Tệp | Lý do |
+|---|---|---|
+| Config dir | `config.json`, `safety_rules.json`, `plugins.json` | Cài đặt và danh mục do ứng dụng/người dùng cấu hình |
+| Data dir | `history.json`, `aliases.json` | Dữ liệu phát sinh khi dùng |
+
+- Config dir = `$XDG_CONFIG_HOME/ezcli` nếu đặt, ngược lại `~/.config/ezcli`. Data dir = `$XDG_DATA_HOME/ezcli`, ngược lại `~/.local/share/ezcli`. **[đề xuất]**
+- Hai biến `EZCLI_CONFIG_DIR` và `EZCLI_DATA_DIR` ghi đè hai thư mục trên. Test dùng chúng trỏ vào thư mục tạm, không bao giờ chạm vào thư mục thật. **[đề xuất]**
+- Thư mục được tạo khi cần với quyền `0700`, tệp `0600`, vì `history.json` chứa stdout/stderr có thể nhạy cảm. **[đề xuất]**
+- Mọi module truy cập tệp chỉ qua `JsonStore` (HA-02). Không module nào khác gọi `open()` trực tiếp. **[PA03 3.2]**
+
+## 2. Schema v1
+
+Không thêm trường, không bọc envelope. Gốc của `config.json` là object; bốn tệp còn lại là mảng. Bảng dưới chỉ tóm tắt; chi tiết ở PA03.
+
+| Tệp | Trường | Ràng buộc chính |
+|---|---|---|
+| `config.json` | 9 | `confirm_execution` luôn `true`; timeout 5..120; temperature 0.0..1.0; shell ∈ {bash, zsh, sh}; `max_history_entries` 1..1000; `config_id` giữ nguyên khi sửa |
+| `history.json` | 14 + `context` + `matched_rules` | Xem 2.1 |
+| `safety_rules.json` | 7 | `rule_name` duy nhất, không khoảng trắng; regex hợp lệ; level ∈ {warning, blocked}; rule đã được history tham chiếu chỉ tắt `is_enabled`, không xóa |
+| `aliases.json` | 7 | `alias_name` duy nhất, `^[a-zA-Z0-9_-]{1,50}$`; `updated_at ≥ created_at`; `command` không rỗng |
+| `plugins.json` | 8 | `name` duy nhất, chữ thường không khoảng trắng; `installed_at` null nếu chưa cài hoặc cài ngoài EZcli |
+
+### 2.1 Bất biến của `history.json`
+
+1. Thứ tự mảng là thứ tự ghi: cũ ở đầu, mới ở cuối. "Mới nhất trước" là việc của service/UI không sắp xếp lại trong tệp.
+2. `context.context_id == context_id`; mỗi `matched_rules[i].history_id == history_id`.
+3. `history_id`, `context_id`, `match_id` duy nhất trong tệp.
+4. `command` một dòng; `prompt`, `command`, `model_name` không rỗng; `explanation` và `git_branch` cho phép null.
+5. `status` ∈ {pending, cancelled, blocked} ⇒ `exit_code`, `stdout`, `stderr`, `execution_duration_ms` **đều null**.
+6. `status = success` ⇒ `exit_code = 0`, `stdout`/`stderr` là string (cho phép `""`), duration ≥ 0.
+7. `safety_level = blocked` ⇒ `status = blocked` và `matched_rules` có **đúng 1** phần tử. `safety_level = safe` ⇒ `matched_rules = []`.
+8. `exit_code` ∈ 0..255 hoặc số âm (mã tín hiệu).
+9. FIFO: khi số bản ghi vượt `max_history_entries` thì bỏ phần tử đầu mảng; xóa một bản ghi xóa luôn `context` và `matched_rules` lồng trong nó.
+
+
+
+### 2.2 Ghi thời gian
+
+Đọc chấp nhận mọi ISO 8601 có múi giờ. Ghi dùng `datetime.now().astimezone().isoformat(timespec="milliseconds")`. Hai bản ghi cùng mili-giây thì thứ tự trong mảng quyết định. **[đề xuất]**
+
+## 3. Quy ước đọc/ghi (JsonStore)
+
+**Định dạng.** `json.dumps(ensure_ascii=False, indent=2)` cộng một dòng trống cuối tệp, để tiếng Việt đọc được và diff gọn. **[đề xuất]**
+
+**Ghi nguyên tử** [PA03: "ghi qua tệp tạm"]: ghi vào `.<tên>.tmp` cùng thư mục → `flush` + `fsync` → `os.replace()` sang tên thật. Lỗi ở bất kỳ bước nào thì xóa tệp tạm và để nguyên tệp cũ. Không bao giờ ghi trực tiếp đè lên tệp thật.
+
+**Thứ tự một lần lưu** [PA03: "kiểm tra trùng PK, kiểm tra FK, rồi ghi"]:
+
+1. Validate toàn bộ dữ liệu mới theo 2 (kể cả trùng PK/tên duy nhất).
+2. Kiểm tra FK liên tệp (3.1).
+3. Ghi nguyên tử.
+
+Dữ liệu không hợp lệ thì không chạm vào đĩa.
+
+**Read-modify-write.** `JsonStore` cung cấp một thao tác `update(path, fn)` (đọc → áp `fn` → validate → ghi) để service không tự ghép ba bước. **[đề xuất]**
+
+### 3.1 FK liên tệp
+
+| Khóa | Kiểm tra khi |
+|---|---|
+| `history.config_id → config.config_id` | ghi history |
+| `matched_rules[].rule_id → safety_rules.rule_id` | ghi history |
+| `aliases.source_history_id → history.history_id` (null được) | ghi alias |
+
+Ngược chiều: FIFO xóa bản ghi history mà alias đang trỏ tới thì `source_history_id` phải thành `null` [PA03]. Vì đó là ghi vào hai tệp mà không có giao dịch, xem D11.
+
+## 4. Khởi tạo lần đầu [PA03]
+
+| Tệp | Khi chưa tồn tại |
+|---|---|
+| `history.json`, `aliases.json` | tạo `[]` |
+| `config.json` | tạo cấu hình mặc định (`config_id` = UUID v4 mới, `qwen2.5-coder:3b`, `http://localhost:11434`, 30 s, 0.2, `bash`, `true`, 1000) |
+| `safety_rules.json` | nạp danh mục mặc định của Hạnh (HANH-01) |
+| `plugins.json` | nạp danh sách mặc định (stretch FR11) |
+
+Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 byte) hoặc hỏng là lỗi `E_JSON_MALFORMED`, không bao giờ âm thầm khởi tạo lại.
+
+## 5. Lỗi
+
+Tầng dữ liệu chỉ trả lỗi thô; chuyển thành thông báo tiếng Việt là việc của Bộ xử lý lỗi. Vì vậy `JsonStore` ném `StorageError(code, path, detail)`, không chứa câu chữ cho người dùng.
+
+| `code` | Khi nào | Ảnh hưởng tới tệp |
+|---|---|---|
+| `E_JSON_MALFORMED` | Sai cú pháp JSON, hoặc tệp 0 byte | Giữ nguyên |
+| `E_SHAPE` | Gốc sai kiểu (object ↔ mảng) | Giữ nguyên |
+| `E_SCHEMA_INVALID` | Thiếu trường, sai kiểu/enum/khoảng giá trị, vi phạm bất biến §2.1 | Giữ nguyên |
+| `E_DUPLICATE_PK` | Trùng khóa chính | Giữ nguyên |
+| `E_UNIQUE_VIOLATION` | Trùng `alias_name`, `rule_name`, `plugin.name` | Giữ nguyên |
+| `E_FK_MISSING` | Khóa ngoại không tồn tại | Giữ nguyên |
+| `E_PERMISSION_DENIED` | Thiếu quyền đọc/ghi (`PermissionError`) | Giữ nguyên |
+| `E_IO` | Lỗi I/O khác (đầy đĩa, mất thư mục) | Giữ nguyên; xóa tệp tạm |
+| `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất báo hỏng | Giữ nguyên (D4) |
+
+
+## 6. Migration
+
+1. **Chuẩn hóa additive và idempotent.** Trường nullable bị thiếu được thêm với giá trị `null` (`explanation`, `context.git_branch`); `matched_rules` thiếu thành `[]`. Trường lạ được **giữ nguyên**; không xóa, không đổi tên.
+2. **Không bịa dữ liệu bắt buộc.** Thiếu trường không-null (vd. `prompt`, `context`, `timestamp`) là `E_SCHEMA_INVALID`, không tự điền.
+3. **Chạy khi đọc, trong bộ nhớ.** Bản migrate chỉ ghi xuống đĩa ở lần lưu bình thường kế tiếp. Trước lần ghi đầu tiên có thay đổi do migrate, sao chép tệp gốc thành `<tên>.pre-migration` (một bản, không ghi đè bản đã có).
+4. **Strict theo tệp.** Một bản ghi không hợp lệ làm cả tệp báo `E_SCHEMA_INVALID` kèm chỉ số bản ghi; không tự bỏ bản ghi (tránh mất dữ liệu âm thầm). Xem D6.
+## 7. Fixtures và cách kiểm chứng
+
+```
+fixtures/storage/
+  valid/        config, history (6 bản ghi), aliases (3), safety_rules (4), plugins (3)
+  invalid/      37 tệp + manifest.json (tệp → loại, mã lỗi kỳ vọng, ghi chú)
+  migration/    history_legacy_missing_optional.json  → .expected.json
+validate_fixtures.py   validator tham chiếu, không phụ thuộc thư viện ngoài
+```
+
+`valid/history.json` phủ đủ: safe/success, warning/success, **blocked** (4 trường null, 1 match), warning/**cancelled**, safe/**failed** (`explanation` và `git_branch` null, prompt không dấu để thử fuzzy search), **pending**. Có prompt tiếng Việt có dấu và không dấu cho HA-04.
+
+`valid/safety_rules.json` chỉ là fixture về **hình dạng** để FK có chỗ trỏ tới; danh mục rule thật là của HANH-01.
+
+Chạy: `python3 validate_fixtures.py`. Kết quả hiện tại: **47/47 đạt** (5 tệp valid, 2 kiểm tra FK, 37 tệp invalid cho đúng mã lỗi kỳ vọng, 3 kiểm tra migration). Với mỗi tệp invalid, tôi đã xem lại thông báo lỗi để chắc nó vỡ đúng lý do định kiểm, không vỡ vì lý do khác.
+
+Fixture **FIFO 1000** không commit tệp 1000 bản ghi; HA-03 sinh trong test bằng hàm dựng `HistoryEntry` hợp lệ rồi thêm 1001 bản ghi.
+
+## 8. Cần thống nhất 
+
+| # | Câu hỏi | Đề xuất| Người chốt |
+|---|---|---|---|
+| D1 | Ánh xạ tệp ↔ thư mục | Như bảng §1 | Cả nhóm |
+| D2 | Lệnh bị timeout biểu diễn thế nào? PA03 chỉ có 5 status; timeout không phải "chưa chạy" | `status=failed`, `exit_code=124`, `stderr` ghi lý do, duration = thời gian đã chờ | Hào  |
+| D3 | Có ghi bản ghi `pending` không? HAO-04 yêu cầu "lưu đúng một lần" | Service không ghi `pending`; schema vẫn cho phép để không lệch PA03 | Hào |
+| D4 | Tệp hỏng thì sao? | Báo lỗi, không ghi, không tự sao lưu hay khởi tạo lại; người dùng sửa/di chuyển tệp rồi chạy lại | Hào + Dương |
+| D5 | Hai phiên EZcli cùng chạy | Khóa tư vấn `flock` quanh `update()`; nếu bỏ thì chấp nhận last-write-wins và ghi vào README | Hào |
+| D6 | Một bản ghi history hỏng | Strict theo tệp | Hào |
+| D7 | Kiểm tra "alias trùng lệnh Linux có sẵn" đặt ở store hay service? Phụ thuộc môi trường (`PATH`, builtin) | Store nhận một predicate `is_reserved(name)` được tiêm; test dùng predicate giả | Hạnh |
+| D8 | Chấp nhận các bất biến **[đề xuất]** ở §2.1 | Chấp nhận | Hào, Hạnh |
+| D9 | `context.current_shell` là đường dẫn (`/bin/bash`) còn `config.default_shell` là tên (`bash`) | Giữ nguyên như ví dụ PA03; không so sánh hai trường với nhau | Hào |
+| D10 | Plugin (FR11 là stretch) | Giữ fixture và validator, không triển khai store trước | Hào |
+| D11 | FIFO xóa bản ghi được alias tham chiếu: hai tệp, không có giao dịch | Ghi history trước, rồi đặt `source_history_id=null` ở alias. Nếu sập giữa chừng, lần đọc kế tiếp tự sửa tham chiếu treo thành `null` (đúng ý PA03 "alias vẫn hoạt động"). Ghi alias mới có tham chiếu treo vẫn bị từ chối | Hào, Hạnh |

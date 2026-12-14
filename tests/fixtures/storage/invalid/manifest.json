@@ -1,0 +1,187 @@
+{
+  "config_malformed.json": {
+    "kind": "config",
+    "expected_code": "E_JSON_MALFORMED",
+    "note": "Cắt cụt giữa chừng"
+  },
+  "history_malformed.json": {
+    "kind": "history",
+    "expected_code": "E_JSON_MALFORMED",
+    "note": "Thiếu dấu đóng mảng"
+  },
+  "history_empty_file.json": {
+    "kind": "history",
+    "expected_code": "E_JSON_MALFORMED",
+    "note": "Tệp 0 byte không được coi là [] "
+  },
+  "history_root_not_array.json": {
+    "kind": "history",
+    "expected_code": "E_SHAPE",
+    "note": "Gốc là object thay vì mảng"
+  },
+  "config_root_not_object.json": {
+    "kind": "config",
+    "expected_code": "E_SHAPE",
+    "note": "Gốc là mảng thay vì object"
+  },
+  "config_confirm_false.json": {
+    "kind": "config",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "confirm_execution luôn true"
+  },
+  "config_timeout_out_of_range.json": {
+    "kind": "config",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "timeout ngoài 5..120"
+  },
+  "config_bad_shell.json": {
+    "kind": "config",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "shell ngoài {bash,zsh,sh}"
+  },
+  "config_missing_field.json": {
+    "kind": "config",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "Thiếu updated_at"
+  },
+  "history_context_id_mismatch.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "context.context_id khác context_id ngoài"
+  },
+  "history_blocked_has_exit_code.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "blocked nhưng exit_code không null"
+  },
+  "history_cancelled_has_stdout.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "cancelled nhưng stdout không null"
+  },
+  "history_success_nonzero_exit.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "success nhưng exit_code ≠ 0"
+  },
+  "history_blocked_multiple_matches.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "blocked chỉ ghi đúng 1 rule"
+  },
+  "history_safe_with_matches.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "safe nhưng matched_rules không rỗng"
+  },
+  "history_match_history_id_mismatch.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "matched_rules[i].history_id khác history_id"
+  },
+  "history_bad_safety_level.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "safety_level ngoài enum"
+  },
+  "history_multiline_command.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "command phải 1 dòng"
+  },
+  "history_empty_prompt.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "prompt rỗng"
+  },
+  "history_naive_timestamp.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "timestamp thiếu múi giờ"
+  },
+  "history_timestamp_order.json": {
+    "kind": "history",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "[đề xuất] captured_at ≤ evaluated_at ≤ timestamp bị vi phạm"
+  },
+  "history_duplicate_history_id.json": {
+    "kind": "history",
+    "expected_code": "E_DUPLICATE_PK",
+    "note": "Trùng history_id"
+  },
+  "history_duplicate_context_id.json": {
+    "kind": "history",
+    "expected_code": "E_DUPLICATE_PK",
+    "note": "context_id phải duy nhất (1-1)"
+  },
+  "history_fk_config_missing.json": {
+    "kind": "history",
+    "expected_code": "E_FK_MISSING",
+    "note": "config_id không có trong config.json"
+  },
+  "history_fk_rule_missing.json": {
+    "kind": "history",
+    "expected_code": "E_FK_MISSING",
+    "note": "rule_id không có trong safety_rules.json"
+  },
+  "alias_bad_name.json": {
+    "kind": "aliases",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "alias_name chứa khoảng trắng"
+  },
+  "alias_duplicate_name.json": {
+    "kind": "aliases",
+    "expected_code": "E_UNIQUE_VIOLATION",
+    "note": "Trùng alias_name"
+  },
+  "alias_updated_before_created.json": {
+    "kind": "aliases",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "updated_at < created_at"
+  },
+  "alias_empty_command.json": {
+    "kind": "aliases",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "command rỗng"
+  },
+  "alias_name_too_long.json": {
+    "kind": "aliases",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "alias_name > 50 ký tự"
+  },
+  "alias_fk_history_missing.json": {
+    "kind": "aliases",
+    "expected_code": "E_FK_MISSING",
+    "note": "source_history_id không có trong history.json"
+  },
+  "rules_duplicate_name.json": {
+    "kind": "safety_rules",
+    "expected_code": "E_UNIQUE_VIOLATION",
+    "note": "Trùng rule_name"
+  },
+  "rules_bad_regex.json": {
+    "kind": "safety_rules",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "regex không hợp lệ"
+  },
+  "rules_bad_level.json": {
+    "kind": "safety_rules",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "level chỉ warning|blocked"
+  },
+  "rules_name_has_space.json": {
+    "kind": "safety_rules",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "rule_name có khoảng trắng"
+  },
+  "plugins_duplicate_name.json": {
+    "kind": "plugins",
+    "expected_code": "E_UNIQUE_VIOLATION",
+    "note": "Trùng name"
+  },
+  "plugins_bad_name.json": {
+    "kind": "plugins",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "name phải chữ thường không khoảng trắng"
+  }
+}
