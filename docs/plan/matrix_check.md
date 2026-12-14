@@ -12,7 +12,7 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 
 | PA / ID | Tiêu chí | Status | Evidence hiện tại | Task | Verification | Kết quả / blocker | Updated |
 |---|---|---|---|---|---|---|---|
-| PA01 FR-01–03 | Nhập prompt, sinh và hiển thị Bash | Partial | tui/, llm/ | DUONG-02 | TC-01 | NOT RUN | 12/12/2026 |
+| PA01 FR-01–03 | Nhập prompt, sinh và hiển thị Bash | Partial | `tui/`, `llm/`, [ui_contract.md](ui_contract.md) | DUONG-01, DUONG-02 | TC-01 | Thiết kế UI `DUONG-01` chờ nhóm review; code và TC-01 NOT RUN | 14/12/2026 |
 | PA01 FR-04 / NFR-03–04; PA02 BR-01–02 | Safety và xác nhận | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HANH-02, HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra xác nhận/chặn tại executor và UI hủy; PA04 TC-01/03 toàn luồng NOT RUN | 13/12/2026 |
 | PA01 FR-05–06 | Thực thi và giải thích | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS chạy Bash trong cwd đã chụp; PA04 TC-01/02 toàn luồng NOT RUN | 13/12/2026 |
 | PA01 FR-07; PA02 UC02/BR-04 | History, FIFO 1000 | Partial | history/, tui/; hai file | HA-03, HA-04 | TC-05/08 | NOT RUN | 12/12/2026 |
@@ -56,7 +56,7 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 - PA04 TC-05/06 dùng `.ezcli_history.json` trong cwd, TC-08 dùng `~/.local/share/ezcli/history.json`. Đề xuất một nguồn duy nhất theo TC-08; nhóm xác nhận và cập nhật PA liên quan trước nghiệm thu.
 - TC01 cần fixture history ban đầu hoặc kiểm tra tăng đúng một bản ghi.
 - TC03 dùng mock LLM và executor spy để kiểm tra blocked mà không thực thi lệnh nguy hiểm.
-- TUI hiện có Modify và modal nút bấm, khác mô tả ba lựa chọn / Y-n trong PA04; thống nhất tiêu chí nghiệm thu.
+- TUI hiện có Modify và modal nút bấm, khác mô tả ba lựa chọn / Y-n trong PA04; `DUONG-01` đã đề xuất giữ Modify và hỗ trợ phím `Y`/`N` trong [ui_contract.md](ui_contract.md), chờ nhóm chốt tiêu chí nghiệm thu.
 
 ## Release gate
 
