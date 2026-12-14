@@ -1,0 +1,83 @@
+[
+  {
+    "rule_id": "1a2b3c4d-1001-4a00-8b00-000000000001",
+    "rule_name": "block_rm_rf",
+    "pattern": "\\brm\\s+[^;\\n]*-[^\\s;]*r[^\\s;]*f|\\brm\\s+[^;\\n]*-[^\\s;]*f[^\\s;]*r",
+    "level": "blocked",
+    "description": "Lệnh xóa đệ quy cưỡng chế (rm -rf) có thể phá hủy dữ liệu hoặc hệ thống.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "1a2b3c4d-1002-4a00-8b00-000000000002",
+    "rule_name": "block_mkfs",
+    "pattern": "\\bmkfs(?:\\.\\w+)?\\b",
+    "level": "blocked",
+    "description": "Lệnh định dạng phân vùng (mkfs) sẽ xóa toàn bộ dữ liệu trên ổ đĩa.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "1a2b3c4d-1003-4a00-8b00-000000000003",
+    "rule_name": "block_device_overwrite",
+    "pattern": "\\bdd\\s+[^;\\n]*\\bof=/dev/|>\\s*/dev/(?:sd[a-z]\\d*|nvme\\d+n\\d+(?:p\\d+)?|hd[a-z]\\d*|vd[a-z]\\d*)\\b",
+    "level": "blocked",
+    "description": "Lệnh ghi trực tiếp vào thiết bị khối (/dev/...) có thể làm hỏng ổ đĩa.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "1a2b3c4d-1004-4a00-8b00-000000000004",
+    "rule_name": "block_system_power",
+    "pattern": "\\b(?:shutdown|reboot|poweroff)\\b",
+    "level": "blocked",
+    "description": "Lệnh tắt hoặc khởi động lại hệ thống không được phép chạy tự động qua EZcli.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "9b2d4e6f-1234-4abc-8def-102030405060",
+    "rule_name": "warn_sudo_privilege",
+    "pattern": "\\bsudo\\b",
+    "level": "warning",
+    "description": "Lệnh yêu cầu quyền quản trị cao (sudo).",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "2b3c4d5e-2001-4a00-8b00-000000000001",
+    "rule_name": "warn_chmod_recursive",
+    "pattern": "\\bchmod\\s+(?:[^\\s;]+\\s+)*(?:-R|--recursive)\\b|\\bchmod\\s+-[^\\s;]*R[^\\s;]*\\b",
+    "level": "warning",
+    "description": "Thay đổi quyền truy cập đệ quy (chmod -R) có thể ảnh hưởng nhiều tệp tin.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "2b3c4d5e-2002-4a00-8b00-000000000002",
+    "rule_name": "warn_chmod_world_writable",
+    "pattern": "\\bchmod\\s+(?:-[^\\s;]+\\s+)*(?:0?777|a\\+rwx)\\b",
+    "level": "warning",
+    "description": "Cấp toàn quyền đọc/ghi/thực thi (chmod 777 / a+rwx) gây rủi ro bảo mật.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "2b3c4d5e-2003-4a00-8b00-000000000003",
+    "rule_name": "warn_chown_recursive",
+    "pattern": "\\bchown\\s+(?:[^\\s;]+\\s+)*(?:-R|--recursive)\\b|\\bchown\\s+-[^\\s;]*R[^\\s;]*\\b",
+    "level": "warning",
+    "description": "Thay đổi chủ sở hữu đệ quy (chown -R) có thể ảnh hưởng nhiều tệp tin.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  },
+  {
+    "rule_id": "2b3c4d5e-2004-4a00-8b00-000000000004",
+    "rule_name": "warn_sensitive_path_write",
+    "pattern": ">\\s*/(?:etc|usr|boot|proc|sys)(?:/|\\s|$)|>\\s*/dev/(?!null\\b|stdout\\b|stderr\\b|zero\\b)\\S+",
+    "level": "warning",
+    "description": "Lệnh ghi trực tiếp vào đường dẫn hệ thống nhạy cảm.",
+    "is_enabled": true,
+    "created_at": "2026-11-20T08:00:00+07:00"
+  }
+]

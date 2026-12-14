@@ -16,7 +16,7 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA01 FR-04 / NFR-03–04; PA02 BR-01–02 | Safety và xác nhận | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HANH-02, HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra xác nhận/chặn tại executor và UI hủy; PA04 TC-01/03 toàn luồng NOT RUN | 13/12/2026 |
 | PA01 FR-05–06 | Thực thi và giải thích | Partial | `execution.execute_command`, `tui.EZcliApp._on_confirmation` | HAO-03, HAO-04, DUONG-02 | `tests/test_execution.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS chạy Bash trong cwd đã chụp; PA04 TC-01/02 toàn luồng NOT RUN | 13/12/2026 |
 | PA01 FR-07; PA02 UC02/BR-04 | History, FIFO 1000 | Partial | history/, tui/; hai file | HA-03, HA-04 | TC-05/08 | NOT RUN | 12/12/2026 |
-| PA01 FR-08; PA02 UC03/BR-05 | Alias CRUD, validation | Missing | Chưa thấy alias module | HANH-03, HANH-04, DUONG-04 | TC-07/09 | NOT RUN | 12/12/2026 |
+| PA01 FR-08; PA02 UC03/BR-05 | Alias CRUD, validation | Missing | `docs/plan/safety_alias_contract.md`, `tests/fixtures/aliases_valid.json`, `tests/fixtures/alias_validation_cases.json` | HANH-03, HANH-04, DUONG-04 | `tests/test_safety_alias_fixtures.py`; PA04 TC-07/09 | PASS fixture/schema PA03 & ca kiểm tra BR-05 (14/12); chưa có `AliasStore`/`AliasService` | 14/12/2026 |
 | PA01 FR-09 | Context hỗ trợ sinh command | Verified | `context.get_environment_context`, `application.CommandService.prepare_command` | HAO-03 | `tests/test_context.py`, `test_prepare_command_returns_safe_result` | PASS kiểm tra snapshot được truyền vào LLM mock | 13/12/2026 |
 | PA01 FR-10 | Fuzzy history | Missing | history/ | HA-04, DUONG-03 | TC-06 | NOT RUN | 12/12/2026 |
 | PA01 FR-11 | Knowledge lookup | Unverified | plugins/ chỉ quản lý cài đặt | HAO-05 (stretch) |  | NOT RUN | 12/12/2026 |
@@ -30,18 +30,18 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA03 EnvironmentContext | Context schema | Verified | `domain.models.EnvironmentContext.to_dict`, `context.get_environment_context` | HAO-01, HAO-03 | `tests/test_context.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS đủ 6 trường, nhánh tùy chọn, snapshot xuyên suốt; lưu lịch sử theo hàng TC-08 | 13/12/2026 |
 | PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan | HAO-01, HA-03, HAO-04 | PA04 TC-08 | NOT RUN serialize/migration và đọc lại | 13/12/2026 |
 | PA03 HistoryEntry.execution_duration_ms | Thời lượng ở kết quả thực thi | Verified | `domain.models.ExecutionResult`, `execution.execute_command` | HAO-03 | `tests/test_execution.py` | PASS success, nonzero, timeout, lỗi khởi chạy và không có thời lượng khi không chạy; lưu JSON theo hàng TC-08 | 13/12/2026 |
-| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | safety/ hardcode | HANH-02 | TC-03/08 | NOT RUN | 12/12/2026 |
-| PA03 CommandAlias | aliases.json | Missing | Chưa thấy store | HANH-03 | TC-07/09 | NOT RUN | 12/12/2026 |
+| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | `safety/` hardcode; contract HANH-01 tại `docs/plan/safety_alias_contract.md`, `tests/fixtures/safety_rules_default.json` | HANH-02 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03/08 | PASS catalog 9 rule & 22 ca mẫu (14/12); chờ HANH-02 đọc `safety_rules.json` | 14/12/2026 |
+| PA03 CommandAlias | aliases.json | Missing | Contract HANH-01 tại `docs/plan/safety_alias_contract.md`, `tests/fixtures/aliases_valid.json`, `tests/fixtures/aliases_malformed.json` | HANH-03 | `tests/test_safety_alias_fixtures.py`; PA04 TC-07/09 | PASS fixture PA03 & JSON hỏng (14/12); chờ HANH-03 tạo `AliasStore` | 14/12/2026 |
 | PA03 Plugin | Plugin catalog persistence | Partial | plugins/ hardcode | HAO-05 (stretch) | Plugin tests | NOT RUN | 12/12/2026 |
 | PA04 TC-01 | Safe execution | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-01 | NOT RUN | 12/12/2026 |
 | PA04 TC-02 | Explain/cancel | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-02 | NOT RUN | 12/12/2026 |
-| PA04 TC-03 | Blocked command | Partial | Audit tĩnh; chưa chạy | HANH-05 | TC-03 | NOT RUN | 12/12/2026 |
+| PA04 TC-03 | Blocked command | Partial | Audit tĩnh; fixture `tests/fixtures/safety_cases.json` | HANH-05 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03 | PASS kiểm tra fixture blocked trên evaluator tham chiếu (14/12); toàn luồng TUI NOT RUN | 14/12/2026 |
 | PA04 TC-04 | Ollama error/retry | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-04 | NOT RUN | 12/12/2026 |
 | PA04 TC-05 | History list | Partial | Audit tĩnh; chưa chạy | HA-05 | TC-05 | NOT RUN | 12/12/2026 |
 | PA04 TC-06 | Fuzzy search | Missing | Audit tĩnh; chưa chạy | HA-05 | TC-06 | NOT RUN | 12/12/2026 |
-| PA04 TC-07 | Alias overwrite | Missing | Audit tĩnh; chưa chạy | HANH-05 | TC-07 | NOT RUN | 12/12/2026 |
+| PA04 TC-07 | Alias overwrite | Missing | Contract HANH-01; `tests/fixtures/aliases_valid.json`, `tests/fixtures/alias_validation_cases.json` | HANH-05 | `tests/test_safety_alias_fixtures.py`; PA04 TC-07 | PASS fixture `findpy` & validation BR-05 (14/12); toàn luồng UC03 NOT RUN | 14/12/2026 |
 | PA04 TC-08 | JSON schema và đọc lại sau restart | Partial | `EnvironmentContext.to_dict` đủ trường; `HistoryStore` còn schema cũ | HA-03, HA-05, HAO-04 | `test_environment_context_immutability_and_dict`; PA04 TC-08 | PASS schema snapshot riêng; TC-08 toàn luồng NOT RUN | 13/12/2026 |
-| PA04 TC-09 | Malformed aliases JSON | Missing | Audit tĩnh; chưa chạy | HANH-05 | TC-09 | NOT RUN | 12/12/2026 |
+| PA04 TC-09 | Malformed aliases JSON | Missing | Contract HANH-01; `tests/fixtures/aliases_malformed.json` | HANH-05 | `tests/test_safety_alias_fixtures.py`; PA04 TC-09 | PASS xác minh fixture JSON hỏng gây `JSONDecodeError` (14/12); xử lý runtime NOT RUN | 14/12/2026 |
 | PA04 TC-10 | Whitespace input | Partial | Audit tĩnh; chưa chạy | DUONG-05 | TC-10 | NOT RUN | 12/12/2026 |
 
 ## Bằng chứng HAO-01 và HAO-03
@@ -49,6 +49,12 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 - Ngày 13/12/2026, kiểm tra trên working tree từ `9bfcb14` (commit/PR triển khai chưa có).
 - `pytest --cov=ezcli --cov-report=term-missing --ignore=tests/test_markdown_links.py -k 'not handle_generation_error_updates_result_area and not describe_action_requests_explanation_in_background'` đạt 118 test.
 - Full suite chưa hoàn tất. Hai test worker TUI trên timeout trên baseline. `tests/test_markdown_links.py` fail trên cả baseline lẫn working tree vì ảnh/sơ đồ PA01–02 bị thiếu và hai link trong bug report trỏ sai thư mục.
+
+## Bằng chứng HANH-01
+
+- Ngày 14/12/2026, nhánh `docs/safety-alias-contract` (tách từ `dev` tại `61ce5a0`, chưa commit để review diff).
+- Phạm vi: tài liệu contract [safety_alias_contract.md](safety_alias_contract.md), bộ fixture `tests/fixtures/` (`safety_rules_default.json`, `safety_cases.json`, `aliases_valid.json`, `aliases_malformed.json`, `alias_validation_cases.json`) và `tests/test_safety_alias_fixtures.py`. Không chỉnh sửa `src/`.
+- Kết quả chạy kiểm tra: `uv run pytest tests/test_safety_alias_fixtures.py tests/test_safety.py -v` đạt 10/10 PASSED; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` (`strict = true`), `uv run rumdl check` đều PASS; full test suite chưa chạy lại ngoài phạm vi safety/fixture.
 
 ## Mâu thuẫn cần chốt
 

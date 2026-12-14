@@ -1,0 +1,1 @@
+[{"alias_id": "2c4e6a80-1b3d-4f5a-9c7e-2468ace01357", "alias_name": "find-big-logs", "command": "find /var/log -type f -name '*.log' -size +50M", "description": "Tìm tệp log lớn", "source_history_id": null, "created_at": "2026-12-01T14:22:00+07:00", "updated_at": "2026-12-01T14:22:00+07:00"

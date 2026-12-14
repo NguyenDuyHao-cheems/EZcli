@@ -1,0 +1,100 @@
+[
+  {
+    "id": "valid_findpy",
+    "alias_name": "findpy",
+    "command": "find . -name \"*.py\" -type f",
+    "expected_valid": true,
+    "expected_error_code": null
+  },
+  {
+    "id": "valid_hyphen",
+    "alias_name": "find-big-logs",
+    "command": "find /var/log -size +50M",
+    "expected_valid": true,
+    "expected_error_code": null
+  },
+  {
+    "id": "valid_underscore_digits",
+    "alias_name": "my_cmd_1",
+    "command": "ls -la",
+    "expected_valid": true,
+    "expected_error_code": null
+  },
+  {
+    "id": "valid_max_50_chars",
+    "alias_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "command": "pwd",
+    "expected_valid": true,
+    "expected_error_code": null
+  },
+  {
+    "id": "invalid_empty_name",
+    "alias_name": "",
+    "command": "ls -la",
+    "expected_valid": false,
+    "expected_error_code": "EMPTY_ALIAS_NAME"
+  },
+  {
+    "id": "invalid_whitespace_name",
+    "alias_name": "   ",
+    "command": "ls -la",
+    "expected_valid": false,
+    "expected_error_code": "EMPTY_ALIAS_NAME"
+  },
+  {
+    "id": "invalid_space_in_name",
+    "alias_name": "find py",
+    "command": "find . -name '*.py'",
+    "expected_valid": false,
+    "expected_error_code": "INVALID_ALIAS_NAME"
+  },
+  {
+    "id": "invalid_special_chars",
+    "alias_name": "find@py!",
+    "command": "find . -name '*.py'",
+    "expected_valid": false,
+    "expected_error_code": "INVALID_ALIAS_NAME"
+  },
+  {
+    "id": "invalid_too_long_51",
+    "alias_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "command": "pwd",
+    "expected_valid": false,
+    "expected_error_code": "INVALID_ALIAS_NAME"
+  },
+  {
+    "id": "invalid_reserved_ls",
+    "alias_name": "ls",
+    "command": "ls -la",
+    "expected_valid": false,
+    "expected_error_code": "RESERVED_COMMAND_NAME"
+  },
+  {
+    "id": "invalid_reserved_cd",
+    "alias_name": "cd",
+    "command": "cd /tmp",
+    "expected_valid": false,
+    "expected_error_code": "RESERVED_COMMAND_NAME"
+  },
+  {
+    "id": "invalid_reserved_rm",
+    "alias_name": "rm",
+    "command": "rm -i",
+    "expected_valid": false,
+    "expected_error_code": "RESERVED_COMMAND_NAME"
+  },
+  {
+    "id": "invalid_reserved_sudo",
+    "alias_name": "sudo",
+    "command": "sudo apt update",
+    "expected_valid": false,
+    "expected_error_code": "RESERVED_COMMAND_NAME"
+  },
+  {
+    "id": "invalid_empty_command",
+    "alias_name": "ok_name",
+    "command": "   ",
+    "expected_valid": false,
+    "expected_error_code": "EMPTY_ALIAS_COMMAND"
+  }
+]

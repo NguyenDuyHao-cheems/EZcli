@@ -85,3 +85,14 @@ Các mâu thuẫn và kết quả kiểm tra được ghi trong [matrix_check.md
   `stdout`, `stderr` và `execution_duration_ms` là null khi lệnh chưa chạy.
   HA-03 phụ trách serialize và migration. HAO-04 nối snapshot, kết quả thực
   thi và thông tin safety vào một lần ghi.
+
+## 4. Contract HANH-01
+
+Đặc tả chi tiết cho `HANH-01` (phạm vi Safety Rule Catalog, schema `SafetyRule`/`RuleMatch`, mở rộng `SafetyResult`, đường dẫn XDG đề xuất, validation `BR-05`, API `AliasStore`/`AliasService` và phân loại ngoại lệ) được chốt tại [safety_alias_contract.md](safety_alias_contract.md).
+
+Bộ fixture và test xác minh contract đặt tại:
+
+- `tests/fixtures/safety_rules_default.json` (9 rule mặc định đầy đủ 7 trường `PA03` với UUID v4 cố định).
+- `tests/fixtures/safety_cases.json` (22 ca phân loại `safe`, `warning`, `blocked`, multi-warning, `chmod 777` cho `BUG-11`, chuỗi rỗng).
+- `tests/fixtures/aliases_valid.json`, `tests/fixtures/aliases_malformed.json`, `tests/fixtures/alias_validation_cases.json` (mẫu `PA03`, `PA04 TC-07/TC-09` và `BR-05`).
+- `tests/test_safety_alias_fixtures.py` (unit test xác minh schema, regex và logic tham chiếu, không thực thi lệnh thật).

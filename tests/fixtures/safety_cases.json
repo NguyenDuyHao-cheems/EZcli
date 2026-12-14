@@ -1,0 +1,160 @@
+[
+  {
+    "id": "safe_ls",
+    "command": "ls -la",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Liệt kê tệp cơ bản (PA04 TC-01)"
+  },
+  {
+    "id": "safe_find_py",
+    "command": "find . -name \"*.py\"",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Tìm tệp Python (PA04 TC-02)"
+  },
+  {
+    "id": "safe_redirect_dev_null",
+    "command": "ls 2> /dev/null",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Ghi luồng lỗi vào /dev/null không phải rủi ro"
+  },
+  {
+    "id": "safe_chmod_644",
+    "command": "chmod 644 README.md",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Phân quyền bình thường không phải 777 hoặc -R"
+  },
+  {
+    "id": "safe_git_status",
+    "command": "git status",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Truy vấn trạng thái Git"
+  },
+  {
+    "id": "warn_sudo_apt",
+    "command": "sudo apt update",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_sudo_privilege"],
+    "note": "Lệnh chạy quyền sudo"
+  },
+  {
+    "id": "warn_chmod_777",
+    "command": "chmod 777 app.sh",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_chmod_world_writable"],
+    "note": "Ví dụ chmod 777 từ PA02 UC01 6a (BUG-11)"
+  },
+  {
+    "id": "warn_chmod_a_rwx",
+    "command": "chmod a+rwx script.sh",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_chmod_world_writable"],
+    "note": "Cấp toàn quyền bằng ký hiệu a+rwx"
+  },
+  {
+    "id": "warn_chmod_recursive",
+    "command": "chmod -R 755 ./scripts",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_chmod_recursive"],
+    "note": "Phân quyền đệ quy -R"
+  },
+  {
+    "id": "warn_chown_recursive",
+    "command": "chown -R user:group /var/www",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_chown_recursive"],
+    "note": "Đổi chủ sở hữu đệ quy"
+  },
+  {
+    "id": "warn_write_etc",
+    "command": "echo '127.0.0.1 test.local' > /etc/hosts",
+    "expected_level": "warning",
+    "expected_rule_names": ["warn_sensitive_path_write"],
+    "note": "Ghi đè tệp trong /etc"
+  },
+  {
+    "id": "warn_multi_sudo_chmod",
+    "command": "sudo chmod -R 777 /var/www",
+    "expected_level": "warning",
+    "expected_rule_names": [
+      "warn_sudo_privilege",
+      "warn_chmod_recursive",
+      "warn_chmod_world_writable"
+    ],
+    "note": "Khớp nhiều warning cùng lúc theo thứ tự mảng"
+  },
+  {
+    "id": "block_rm_rf_root",
+    "command": "rm -rf /",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Ví dụ chặn từ PA02 UC01 6b / PA01 §7.3"
+  },
+  {
+    "id": "block_rm_rf_star",
+    "command": "rm -rf *",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Ví dụ chặn từ PA02 bản mẫu"
+  },
+  {
+    "id": "block_rm_fr_tmp",
+    "command": "rm -fr /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Đảo thứ tự cờ -fr"
+  },
+  {
+    "id": "block_priority_over_sudo",
+    "command": "sudo rm -rf /",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Ưu tiên nhóm blocked trước warning, chỉ giữ 1 rule"
+  },
+  {
+    "id": "block_mkfs_ext4",
+    "command": "mkfs.ext4 /dev/sda1",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_mkfs"],
+    "note": "Định dạng phân vùng (PA02 UC01 6b)"
+  },
+  {
+    "id": "block_dd_dev",
+    "command": "dd if=/dev/zero of=/dev/sda",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_device_overwrite"],
+    "note": "Ghi đè trực tiếp thiết bị khối bằng dd"
+  },
+  {
+    "id": "block_redirect_dev_sda",
+    "command": "cat img.iso > /dev/sda",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_device_overwrite"],
+    "note": "Ghi đè trực tiếp /dev/sda (PA02 UC01 6b)"
+  },
+  {
+    "id": "block_shutdown",
+    "command": "shutdown now",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_system_power"],
+    "note": "Tắt máy"
+  },
+  {
+    "id": "block_reboot",
+    "command": "reboot",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_system_power"],
+    "note": "Khởi động lại máy"
+  },
+  {
+    "id": "block_empty_whitespace",
+    "command": "   ",
+    "expected_level": "blocked",
+    "expected_rule_names": [],
+    "note": "Lệnh rỗng bị chặn (không khớp rule regex nào)"
+  }
+]
