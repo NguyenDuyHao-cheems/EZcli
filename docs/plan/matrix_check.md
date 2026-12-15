@@ -26,6 +26,7 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA01 NFR-06–07 | JSON, xử lý lỗi | Partial | `history/`, [ui_contract.md](ui_contract.md); lỗi bị nuốt | HA-02, HAO-04, DUONG-01, DUONG-02 | PA04 TC-04/08/09 | Thiết kế trả `ExecutionOutcome` và báo lỗi storage chờ chốt; kiểm thử NOT RUN | 14/12/2026 |
 | PA01 NFR-08 | Maintainability | Partial | `tests/`, `pyproject.toml` | HAO-05 | Ruff, mypy, pytest, build thủ công | Ruff, mypy, build PASS; pytest còn lỗi baseline bên dưới | 13/12/2026 |
 | PA02 UC01 | Sinh, xác nhận, thực thi | Partial | `application.CommandService.prepare_command`, `tui.EZcliApp._on_confirmation`, `execution.execute_command`, [ui_contract.md](ui_contract.md) | HAO-03, HAO-04, DUONG-01, DUONG-02 | `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra giữ context từ sinh lệnh qua sửa và xác nhận; khác biệt hủy ở `ConfirmScreen` chờ chốt; PA04 TC-01–04/10 toàn luồng NOT RUN | 14/12/2026 |
+| PA02 §5.2 | Màn hình gợi ý lệnh hệ thống: gõ `/` hiện menu lệnh kèm mô tả | Verified | `tui.CommandOptionList`, `tui.PromptTextArea._on_key`, `tui.EZcliApp.on_text_area_changed`, `on_command_selected`, `tui.commands.SLASH_COMMANDS`  | PR #16 | `test_enter_submits_typed_command_not_menu`, `test_down_enter_fills_without_submit`, `test_escape_closes_menu_from_prompt`, `test_abort_action_resets_prepared_command`, `test_show_result_displays_shell_style_directory` | PASS 3/3 test bàn phím | 15/12/2026 |
 | PA03 SystemConfig | config.json | Missing | Chưa thấy store | HA-02 | Config tests | NOT RUN | 13/12/2026 |
 | PA03 EnvironmentContext | Context schema | Verified | `domain.models.EnvironmentContext.to_dict`, `context.get_environment_context` | HAO-01, HAO-03 | `tests/test_context.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS đủ 6 trường, nhánh tùy chọn, snapshot xuyên suốt; lưu lịch sử theo hàng TC-08 | 13/12/2026 |
 | PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan | HAO-01, HA-03, HAO-04 | PA04 TC-08 | NOT RUN serialize/migration và đọc lại | 13/12/2026 |
@@ -57,7 +58,7 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 - TC01 cần fixture history ban đầu hoặc kiểm tra tăng đúng một bản ghi.
 - TC03 dùng mock LLM và executor spy để kiểm tra blocked mà không thực thi lệnh nguy hiểm.
 - TUI giữ `[M]odify` cho `SAFE`/`WARNING` (khóa `E`/`M` ở `BLOCKED` theo `PA02 UC01 6b`) và hỗ trợ phím `Y`/`N` trong `ConfirmScreen`, đồng thời đề xuất `N`/`Esc` tại `ConfirmScreen` quay về `REVIEW` (khác `PA02 UC01 8b` về `IDLE`) và nạp lệnh từ History đi vào `REVIEW` (khác câu chữ bước 7 `PA02 UC02`); chi tiết ở [ui_contract.md](ui_contract.md), chờ nhóm chốt trên PR #17.
-
+- PA02 §5.2 chỉ mô tả menu hiện khi gõ `/`. Hành vi bàn phím (Enter gửi prompt đã gõ, chỉ prompt `/` mới chuyển sang menu; Esc đóng menu từ prompt; con trỏ ở cuối sau khi chọn) chưa có trong PA02; nhóm xác nhận và bổ sung trước nghiệm thu. PA02 §5.2 cũng chỉ nêu `/history` làm ví dụ, còn `SLASH_COMMANDS` có thêm `/plugin`.
 ## Release gate
 
 TC01–10 phải có kết quả thực tế và bằng chứng; các yêu cầu chưa đạt phải ghi blocker, owner và quyết định phạm vi. Không tính tỷ lệ Verified là code coverage. Báo cáo riêng Must/Should/Could sau khi xác nhận priority từ PA01.
