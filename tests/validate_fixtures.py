@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+"""Validator tham chiếu cho storage contract EZcli (HA-01, schema v1 = PA03 §4.2).
+
+Mục đích: kiểm chứng fixtures khớp contract. HA-02/HA-03 có thể chuyển các hàm
+check_* thành validator của JsonStore; mã lỗi (E_*) là phần thuộc contract.
+
+Chạy:  python3 validate_fixtures.py [thư_mục_fixtures/storage]
+Thoát 0 nếu mọi fixture cho kết quả đúng như kỳ vọng.
+"""
 
 import json
 import re
@@ -97,8 +105,10 @@ def check_config(d):
         bad("config.default_shell: bash|zsh|sh")
     if d["confirm_execution"] is not True:
         bad("config.confirm_execution: luôn true")
-    max_hist = d["max_history_entries"]
-    if not is_int(max_hist) or not 1 <= max_hist <= 1000:
+    if (
+        not is_int(d["max_history_entries"])
+        or not 1 <= d["max_history_entries"] <= 1000
+    ):
         bad("config.max_history_entries: 1..1000")
     ts(d["updated_at"], "config.updated_at")
 
@@ -157,8 +167,8 @@ def check_history(d):
         if e["status"] in NOT_RUN:
             if any(x is not None for x in run):
                 bad(
-                    f"{w}: status={e['status']} thì "
-                    "exit_code/stdout/stderr/duration phải null"
+                    f"{w}: status={e['status']} thì exit_code/stdout/stderr/"
+                    "duration phải null"
                 )
         else:
             if not is_int(e["exit_code"]) or e["exit_code"] > 255:
@@ -181,8 +191,6 @@ def check_history(d):
             bad(f"{w}: safe thì matched_rules = []")
         if e["safety_level"] == "blocked" and len(ms) != 1:
             bad(f"{w}: blocked chỉ ghi đúng 1 rule")
-        if e["safety_level"] == "warning" and not ms:  # [đề xuất]
-            bad(f"{w}: warning cần ≥ 1 rule match")
         # --- context nhúng
         c = e["context"]
         exact_keys(c, CTX_KEYS, f"{w}.context")
@@ -193,8 +201,10 @@ def check_history(d):
             nonempty_str(c, k, f"{w}.context")
         if c["git_branch"] is not None and not isinstance(c["git_branch"], str):
             bad(f"{w}.context.git_branch: string|null")
-        t_cap = ts(c["captured_at"], f"{w}.context.captured_at")
-        t_rec = ts(e["timestamp"], f"{w}.timestamp")
+        t_cap, t_rec = (
+            ts(c["captured_at"], f"{w}.context.captured_at"),
+            ts(e["timestamp"], f"{w}.timestamp"),
+        )
         if t_cap > t_rec:  # [đề xuất]
             bad(f"{w}: captured_at ≤ timestamp")
         for j, m in enumerate(ms):
@@ -219,22 +229,35 @@ def check_history(d):
             s.add(e[k])
 
 
-def check_rules(d):
+# Storage không tự biết rule nào là "mặc định". Code thật nhận danh sách này từ
+# catalog của HANH-01 (D12); ở đây dùng id của 2 rule blocked trong fixtures.
+FIXTURE_DEFAULT_BLOCKED = frozenset(
+    {
+        "5d1e7a90-2b4c-4d6e-8f10-a1b2c3d4e5f6",  # block_rm_root
+        "6e2f8ba1-3c5d-4e7f-9a21-b2c3d4e5f607",  # block_mkfs
+    }
+)
+
+
+def check_rules(d, default_blocked=FIXTURE_DEFAULT_BLOCKED):
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "safety_rules.json phải là mảng")
     ids, names = set(), set()
-    r_keys = [
-        "rule_id",
-        "rule_name",
-        "pattern",
-        "level",
-        "description",
-        "is_enabled",
-        "created_at",
-    ]
     for i, r in enumerate(d):
         w = f"rules[{i}]"
-        exact_keys(r, r_keys, w)
+        exact_keys(
+            r,
+            [
+                "rule_id",
+                "rule_name",
+                "pattern",
+                "level",
+                "description",
+                "is_enabled",
+                "created_at",
+            ],
+            w,
+        )
         pk(r, "rule_id", w)
         nonempty_str(r, "rule_name", w)
         nonempty_str(r, "description", w)
@@ -250,6 +273,8 @@ def check_rules(d):
         if not isinstance(r["is_enabled"], bool):
             bad(f"{w}.is_enabled: boolean")
         ts(r["created_at"], f"{w}.created_at")
+        if r["rule_id"] in default_blocked and r["is_enabled"] is not True:
+            bad(f"{w}: rule chặn mặc định phải is_enabled=true")
         if r["rule_id"] in ids:
             bad("trùng rule_id", "E_DUPLICATE_PK")
         if r["rule_name"] in names:
@@ -265,21 +290,26 @@ def check_aliases(d):
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "aliases.json phải là mảng")
     ids, names = set(), set()
-    a_keys = [
-        "alias_id",
-        "alias_name",
-        "command",
-        "description",
-        "source_history_id",
-        "created_at",
-        "updated_at",
-    ]
     for i, a in enumerate(d):
         w = f"aliases[{i}]"
-        exact_keys(a, a_keys, w)
+        exact_keys(
+            a,
+            [
+                "alias_id",
+                "alias_name",
+                "command",
+                "description",
+                "source_history_id",
+                "created_at",
+                "updated_at",
+            ],
+            w,
+        )
         pk(a, "alias_id", w)
-        if not isinstance(a["alias_name"], str) or not ALIAS_RE.match(a["alias_name"]):
-            bad(f"{w}.alias_name: 1–50 ký tự [a-zA-Z0-9_-]")
+        if not isinstance(a["alias_name"], str) or not ALIAS_RE.fullmatch(
+            a["alias_name"]
+        ):
+            bad(f"{w}.alias_name: 1-50 ký tự [a-zA-Z0-9_-]")
         nonempty_str(a, "command", w)
         if a["description"] is not None and not isinstance(a["description"], str):
             bad(f"{w}.description: string|null")
@@ -299,19 +329,22 @@ def check_plugins(d):
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "plugins.json phải là mảng")
     ids, names = set(), set()
-    p_keys = [
-        "plugin_id",
-        "name",
-        "description",
-        "command_name",
-        "install_command",
-        "uninstall_command",
-        "is_installed",
-        "installed_at",
-    ]
     for i, p in enumerate(d):
         w = f"plugins[{i}]"
-        exact_keys(p, p_keys, w)
+        exact_keys(
+            p,
+            [
+                "plugin_id",
+                "name",
+                "description",
+                "command_name",
+                "install_command",
+                "uninstall_command",
+                "is_installed",
+                "installed_at",
+            ],
+            w,
+        )
         pk(p, "plugin_id", w)
         if not isinstance(p["name"], str) or not re.fullmatch(r"[^\sA-Z]+", p["name"]):
             bad(f"{w}.name: chữ thường, không khoảng trắng")
@@ -323,6 +356,8 @@ def check_plugins(d):
             bad(f"{w}.is_installed: boolean")
         if p["installed_at"] is not None:
             ts(p["installed_at"], w)
+            if not p["is_installed"]:
+                bad(f"{w}: is_installed=false thì installed_at phải null")
         if p["plugin_id"] in ids:
             bad("trùng plugin_id", "E_DUPLICATE_PK")
         if p["name"] in names:
@@ -343,19 +378,20 @@ CHECKS = {
 # ---------- FK (liên tệp) ----------
 def check_fk(kind, d, refs):
     if kind == "history":
-        cfg = refs["config"]["config_id"]
-        rule_ids = {r["rule_id"] for r in refs["safety_rules"]}
+        cfg, rule_ids = (
+            refs["config"]["config_id"],
+            {r["rule_id"] for r in refs["safety_rules"]},
+        )
         for i, e in enumerate(d):
             if e["config_id"] != cfg:
                 bad(
-                    f"history[{i}].config_id không có trong config.json",
-                    "E_FK_MISSING",
+                    f"history[{i}].config_id không có trong config.json", "E_FK_MISSING"
                 )
             for m in e["matched_rules"]:
                 if m["rule_id"] not in rule_ids:
                     bad(
-                        f"history[{i}] rule_id {m['rule_id']} "
-                        "không có trong safety_rules.json",
+                        f"history[{i}] rule_id {m['rule_id']} không có trong "
+                        "safety_rules.json",
                         "E_FK_MISSING",
                     )
     if kind == "aliases":
@@ -378,15 +414,15 @@ def load(path):
         return json.loads(raw)
     except json.JSONDecodeError as ex:
         raise StorageError(
-            "E_JSON_MALFORMED",
-            f"{Path(path).name}: {ex.msg} (dòng {ex.lineno})",
-        ) from ex
+            "E_JSON_MALFORMED", f"{Path(path).name}: {ex.msg} (dòng {ex.lineno})"
+        ) from None
 
 
 def migrate_history(d):
-    """Chuẩn hóa additive, idempotent: thêm trường nullable thiếu = null,
-    matched_rules thiếu = []. Không xóa/đổi tên trường, giữ trường lạ.
-    Không tự suy ra trường bắt buộc không-null.
+    """Chuẩn hóa additive, idempotent.
+
+    Thêm trường nullable thiếu = null, matched_rules thiếu = []. Không xóa/đổi tên
+    trường, giữ trường lạ. Không tự suy ra trường bắt buộc không-null.
     """
     out = json.loads(json.dumps(d))
     for e in out:
@@ -462,5 +498,10 @@ def main(root):
 
 
 if __name__ == "__main__":
-    default_root = Path(__file__).parent / "fixtures" / "storage"
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else default_root))
+    sys.exit(
+        main(
+            sys.argv[1]
+            if len(sys.argv) > 1
+            else Path(__file__).parent / "fixtures" / "storage"
+        )
+    )

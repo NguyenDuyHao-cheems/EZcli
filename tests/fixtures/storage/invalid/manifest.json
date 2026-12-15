@@ -183,5 +183,20 @@
     "kind": "plugins",
     "expected_code": "E_SCHEMA_INVALID",
     "note": "name phải chữ thường không khoảng trắng"
+  },
+  "alias_trailing_newline.json": {
+    "kind": "aliases",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "alias_name có \\n cuối (regex dùng match thay vì fullmatch sẽ lọt)"
+  },
+  "plugins_uninstalled_with_timestamp.json": {
+    "kind": "plugins",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "is_installed=false nhưng installed_at không null"
+  },
+  "rules_default_blocked_disabled.json": {
+    "kind": "safety_rules",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "rule blocked mặc định bị tắt (danh sách mặc định được tiêm, D12)"
   }
 }

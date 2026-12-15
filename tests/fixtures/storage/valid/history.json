@@ -172,5 +172,30 @@
       "captured_at": "2026-12-03T10:07:10+07:00"
     },
     "matched_rules": []
+  },
+  {
+    "history_id": "a9f72e48-a1d3-4e70-9fa8-778899aabbcc",
+    "context_id": "cd1f3876-7081-4293-84f5-66778899aabb",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Chạy kiểm tra tệp cấu hình",
+    "command": "chmod 600 ~/.ezcli.conf",
+    "explanation": "Đặt quyền chỉ chủ sở hữu được đọc/ghi.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "warning",
+    "status": "success",
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": "",
+    "execution_duration_ms": 5,
+    "timestamp": "2026-12-04T09:00:06+07:00",
+    "context": {
+      "context_id": "cd1f3876-7081-4293-84f5-66778899aabb",
+      "working_directory": "/home/duong/EZcli",
+      "current_shell": "/bin/bash",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "main",
+      "captured_at": "2026-12-04T09:00:02+07:00"
+    },
+    "matched_rules": []
   }
 ]
