@@ -55,7 +55,7 @@ Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_chec
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| DUONG-01 | 14/12 | PA02–04, TUI | UI flow và contract | Keyboard-first; thống nhất màn hình và trạng thái với nhóm | Thiết kế UI theo use case | HAO-01 |
+| DUONG-01 | 14/12 | PA02–04, TUI | [UI flow và contract](ui_contract.md) | Keyboard-first; thống nhất màn hình và trạng thái với nhóm | Thiết kế UI theo use case | HAO-01 |
 | DUONG-02 | 19/12 | UI flow, mock service | Core TUI | Sửa q; nhãn và lý do safety; confirmation; reset state; lỗi Ollama tiếng Việt; worker execution | Hoàn thiện UC01 UI bằng mock | DUONG-01 |
 | DUONG-03 | 22/12 | History API | History UI | Danh sách, fuzzy search, chi tiết, nạp lại; test keyboard và empty state | Tích hợp UC02 | HA-04, DUONG-02 |
 | DUONG-04 | 23/12 | Alias API | Alias UI | CRUD, xác nhận ghi đè, hiển thị lỗi; test keyboard | Tích hợp UC03 | HANH-04, DUONG-02 |
