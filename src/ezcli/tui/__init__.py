@@ -1,4 +1,6 @@
+import re
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
@@ -7,13 +9,15 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Button, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from ezcli.application import CommandService, PreparedCommand
-from ezcli.context import format_shell_path
+from ezcli.context import format_shell_path, get_environment_context
 from ezcli.domain.models import GeneratedCommand, HistoryEntry, SafetyLevel
 from ezcli.execution import execute_command
 from ezcli.history import HistoryStore
@@ -21,9 +25,24 @@ from ezcli.plugins import handle_plugin_command
 from ezcli.safety import check_command
 from ezcli.tui.commands import SLASH_COMMANDS
 
+SLASH_PREFIX_RE = re.compile(r"/\S*")
+
+
+def should_show_command_menu(text: str) -> bool:
+    """Chỉ hiện menu khi đang gõ dở tên lệnh (chưa có khoảng trắng/tham số)."""
+    return SLASH_PREFIX_RE.fullmatch(text) is not None
+
+
+def get_command_list(widget: Widget) -> "CommandOptionList | None":
+    """Lấy menu nếu còn trên màn hình; trả None khi TUI đang đóng."""
+    try:
+        return widget.app.query_one("#command-list", CommandOptionList)
+    except NoMatches:
+        return None
+
 
 class CommandOptionList(OptionList):
-    """OptionList chuyên dụng cho slash commands, tự động điền lệnh khi nhấn Enter."""
+    """OptionList cho slash commands. Enter chỉ chọn khi danh sách có focus."""
 
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "enter":
@@ -34,7 +53,7 @@ class CommandOptionList(OptionList):
                 if option and option.id:
                     self.app.post_message(CommandSelected(str(option.id)))
             return
-        elif event.key == "escape":
+        if event.key == "escape":
             event.stop()
             event.prevent_default()
             self.display = False
@@ -44,7 +63,7 @@ class CommandOptionList(OptionList):
 
 
 class CommandSelected(Message):
-    """Message tự định nghĩa khi người dùng chọn một lệnh từ OptionList."""
+    """Người dùng chọn một lệnh từ CommandOptionList."""
 
     def __init__(self, command: str) -> None:
         super().__init__()
@@ -56,37 +75,16 @@ class LeftScrollTextArea(TextArea):
 
     async def _on_key(self, event: events.Key) -> None:
         """Submit the prompt instead of inserting a newline."""
-
-        if self.id == "prompt" and event.key == "down":
-            command_list = self.app.query_one("#command-list", CommandOptionList)
-            if command_list.display:
-                event.stop()
-                event.prevent_default()
-                command_list.focus()
-                return
-
         if self.id == "prompt" and event.key == "q":
             event.stop()
             event.prevent_default()
             self.app.exit()
             return
-
         if self.id == "prompt" and event.key == "enter":
             event.stop()
             event.prevent_default()
-
-            command_list = self.app.query_one("#command-list", CommandOptionList)
-
-            if command_list.display:
-                if command_list.highlighted is not None:
-                    option = command_list.get_option_at_index(command_list.highlighted)
-                    if option and option.id:
-                        self.app.post_message(CommandSelected(str(option.id)))
-                return
-
             self.post_message(PromptSubmitted(self.text))
             return
-
         await super()._on_key(event)
 
 
@@ -94,13 +92,22 @@ class PromptTextArea(TextArea):
     """Text area for prompt input (scrollbar defaults to the right)."""
 
     async def _on_key(self, event: events.Key) -> None:
-        """Submit the prompt instead of inserting a newline."""
+        """Enter luôn gửi prompt, trừ khi prompt chỉ là "/" (mở menu)."""
         if self.id == "prompt":
-            command_list = self.app.query_one("#command-list", CommandOptionList)
+            command_list = get_command_list(self)
+            menu_open = command_list is not None and command_list.display
 
-            if event.key == "down" and command_list.display:
+            if command_list is not None and menu_open and event.key == "escape":
                 event.stop()
                 event.prevent_default()
+                command_list.display = False
+                self.focus()
+                return
+
+            if command_list is not None and menu_open and event.key == "down":
+                event.stop()
+                event.prevent_default()
+                command_list.highlighted = 0
                 command_list.focus()
                 return
 
@@ -113,16 +120,11 @@ class PromptTextArea(TextArea):
             if event.key == "enter":
                 event.stop()
                 event.prevent_default()
-
-                if command_list.display:
-                    if command_list.highlighted is not None:
-                        option = command_list.get_option_at_index(
-                            command_list.highlighted
-                        )
-                        if option and option.id:
-                            self.app.post_message(CommandSelected(str(option.id)))
+                if command_list is not None and menu_open and self.text.strip() == "/":
+                    # Chưa có lệnh nào để gửi: chuyển sang chọn trong menu.
+                    command_list.highlighted = 0
+                    command_list.focus()
                     return
-
                 self.post_message(PromptSubmitted(self.text))
                 return
 
@@ -205,7 +207,6 @@ class EZcliApp(App[None]):
         options = [
             Option(f"{cmd} - {desc}", id=cmd) for cmd, desc in SLASH_COMMANDS.items()
         ]
-
         with Vertical():
             shell_dir = format_shell_path()
             yield Static(f"> {shell_dir} ❯ Nhập yêu cầu để sinh lệnh Bash.\n")
@@ -229,30 +230,25 @@ class EZcliApp(App[None]):
             )
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
-        if self._is_selecting_command:
+        """Hiện/ẩn menu theo nội dung prompt (an toàn khi TUI đang đóng)."""
+        if self._is_selecting_command or event.text_area.id != "prompt":
             return
-
-        if event.text_area.id != "prompt":
+        command_list = get_command_list(event.text_area)
+        if command_list is None:
             return
-
-        text = event.text_area.text.strip()
-        command_list = self.query_one("#command-list", CommandOptionList)
-
-        if text == "/":
-            command_list.display = True
-        elif not text.startswith("/"):
-            command_list.display = False
+        command_list.display = should_show_command_menu(event.text_area.text)
 
     def on_command_selected(self, message: CommandSelected) -> None:
-        """Điền lệnh được chọn, ẩn menu và trả focus về prompt."""
-        command_list = self.query_one("#command-list", CommandOptionList)
+        """Điền lệnh, ẩn menu, trả focus và đặt con trỏ ở cuối."""
+        command_list = get_command_list(self.screen)
         prompt_widget = self.query_one("#prompt", TextArea)
-        command_list.display = False
+        if command_list is not None:
+            command_list.display = False
 
         self._is_selecting_command = True
         prompt_widget.load_text(message.command)
+        prompt_widget.move_cursor(prompt_widget.document.end)
         prompt_widget.focus()
-
         self.call_after_refresh(setattr, self, "_is_selecting_command", False)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -396,13 +392,20 @@ class EZcliApp(App[None]):
         self._last_prompt = prompt
         if result.command:
             safety = check_command(result.command)
+            context = get_environment_context()
             prepared = PreparedCommand(
                 generated=GeneratedCommand(prompt=prompt, command=result.command),
                 safety=safety,
+                context=context,
             )
             self._prepared = prepared
             self.query_one("#prompt", TextArea).disabled = True
-            self._update_result(f"{result.message}\n\nNhấn 'e' để thực thi lệnh này.")
+            directory = format_shell_path(context.working_directory or None)
+            self._update_result(
+                f"{result.message}\n\n"
+                f"Thư mục hiện tại: {directory} ❯\n"
+                "Nhấn 'e' để thực thi lệnh này."
+            )
         else:
             self._prepared = None
             self.query_one("#prompt", TextArea).disabled = False
@@ -414,6 +417,8 @@ class EZcliApp(App[None]):
 
         self.query_one("#prompt", TextArea).disabled = True
 
+        directory = prepared.context.working_directory if prepared.context else ""
+        current_dir = format_shell_path(directory or None)
         safety_level = prepared.safety.level
         if safety_level == SafetyLevel.SAFE:
             color = "green"
@@ -424,6 +429,7 @@ class EZcliApp(App[None]):
 
         result_text = (
             f"Câu lệnh Bash:\n[{color}]{prepared.generated.command}[/{color}]\n\n"
+            f"[dim]Thư mục hiện tại: {current_dir} ❯[/dim]"
         )
         self._update_result(result_text)
 
@@ -435,13 +441,9 @@ class EZcliApp(App[None]):
         if not command:
             self._update_result("Lệnh không được để trống.")
             return
-        generated = self._prepared.generated
-        updated = PreparedCommand(
-            generated=type(generated)(
-                prompt=generated.prompt,
-                command=command,
-                explanation=generated.explanation,
-            ),
+        updated = replace(
+            self._prepared,
+            generated=replace(self._prepared.generated, command=command),
             safety=check_command(command),
         )
         self._show_result(updated)
@@ -470,7 +472,12 @@ class EZcliApp(App[None]):
             except Exception:
                 pass
 
-        result = execute_command(prepared.generated.command, confirmed=True)
+        directory = prepared.context.working_directory if prepared.context else ""
+        result = execute_command(
+            prepared.generated.command,
+            confirmed=True,
+            cwd=Path(directory) if directory else None,
+        )
 
         try:
             self.service.record_outcome(

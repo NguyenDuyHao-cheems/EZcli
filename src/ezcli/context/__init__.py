@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import os
 import platform
-from dataclasses import asdict, dataclass
+import subprocess
+from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
+
+from ezcli.domain.models import EnvironmentContext
 
 __all__ = [
     "EnvironmentContext",
@@ -19,19 +23,6 @@ __all__ = [
 
 _FALLBACK_OS = "unknown"
 _FALLBACK_SHELL = ""
-
-
-@dataclass(frozen=True)
-class EnvironmentContext:
-    """Immutable snapshot of the local shell execution environment."""
-
-    current_directory: str
-    shell: str
-    operating_system: str
-
-    def to_dict(self) -> dict[str, str]:
-        """Convert the environment snapshot into a dictionary format."""
-        return asdict(self)
 
 
 def get_current_directory() -> Path:
@@ -101,8 +92,32 @@ def get_operating_system() -> str:
         return _FALLBACK_OS
 
 
-def get_environment_context() -> EnvironmentContext:
-    """Build an immutable, strongly-typed EnvironmentContext instance."""
+def _get_os_distribution(fallback: str) -> str:
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return fallback
+    return release.get("PRETTY_NAME") or release.get("NAME") or fallback
+
+
+def _get_git_branch(directory: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+            cwd=directory,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
+
+
+def collect_context() -> dict[str, str]:
+    """Collect basic environment information in the legacy dictionary format."""
     try:
         directory = str(get_current_directory())
     except Exception:
@@ -118,20 +133,23 @@ def get_environment_context() -> EnvironmentContext:
     except Exception:
         operating_system = _FALLBACK_OS
 
+    return {
+        "current_directory": directory,
+        "shell": shell,
+        "operating_system": operating_system,
+    }
+
+
+def get_environment_context() -> EnvironmentContext:
+    """Capture the terminal context before preparing a command."""
+    captured_at = datetime.now().astimezone()
+    basic = collect_context()
+    directory = Path(basic["current_directory"])
     return EnvironmentContext(
-        current_directory=directory,
-        shell=shell,
-        operating_system=operating_system,
+        context_id=str(uuid4()),
+        working_directory=str(directory) if directory.is_absolute() else "",
+        current_shell=basic["shell"],
+        os_distribution=_get_os_distribution(basic["operating_system"]),
+        git_branch=_get_git_branch(directory) if directory.is_absolute() else None,
+        captured_at=captured_at,
     )
-
-
-def collect_context() -> dict[str, str]:
-    """Collect basic environment information safely as a dictionary."""
-    try:
-        return get_environment_context().to_dict()
-    except Exception:
-        return {
-            "current_directory": "",
-            "shell": _FALLBACK_SHELL,
-            "operating_system": _FALLBACK_OS,
-        }

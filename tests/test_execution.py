@@ -5,7 +5,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ezcli.domain.models import ExecutionStatus, SafetyLevel
-from ezcli.execution import execute_command
+from ezcli.execution import ExecutionResult, execute_command
+
+
+def test_execution_result_domain_contract() -> None:
+    from ezcli.domain.models import ExecutionResult as DomainResult
+
+    assert ExecutionResult is DomainResult
 
 
 def test_blocked_command_is_not_executed() -> None:
@@ -13,6 +19,7 @@ def test_blocked_command_is_not_executed() -> None:
         result = execute_command("rm -rf /tmp/example", confirmed=True)
 
     assert result.status == ExecutionStatus.BLOCKED
+    assert result.execution_duration_ms is None
     mock_run.assert_not_called()
 
 
@@ -21,7 +28,23 @@ def test_unconfirmed_command_is_not_executed() -> None:
         result = execute_command("ls -la", confirmed=False)
 
     assert result.status == ExecutionStatus.CANCELLED
+    assert result.execution_duration_ms is None
     mock_run.assert_not_called()
+
+
+def test_warning_command_requires_confirmation() -> None:
+    command = "chmod -R 755 demo"
+    completed = subprocess.CompletedProcess([], 0, "", "")
+    with patch("ezcli.execution.subprocess.run", return_value=completed) as mock_run:
+        cancelled = execute_command(command, confirmed=False)
+        assert cancelled.safety.level == SafetyLevel.WARNING
+        assert cancelled.status == ExecutionStatus.CANCELLED
+        assert cancelled.execution_duration_ms is None
+        mock_run.assert_not_called()
+
+        executed = execute_command(command, confirmed=True)
+        assert executed.status == ExecutionStatus.SUCCESS
+        mock_run.assert_called_once()
 
 
 def test_confirmed_command_executes() -> None:
@@ -32,16 +55,17 @@ def test_confirmed_command_executes() -> None:
         stderr="",
     )
 
-    with patch(
-        "ezcli.execution.subprocess.run",
-        return_value=completed,
-    ) as mock_run:
+    with (
+        patch("ezcli.execution.subprocess.run", return_value=completed) as mock_run,
+        patch("ezcli.execution.monotonic_ns", side_effect=[1_000_000, 43_000_000]),
+    ):
         result = execute_command("ls -la", confirmed=True)
 
     assert result.status == ExecutionStatus.SUCCESS
     assert result.safety.level == SafetyLevel.SAFE
     assert result.stdout == "file.txt\n"
     assert result.exit_code == 0
+    assert result.execution_duration_ms == 42
     mock_run.assert_called_once()
 
 
@@ -62,6 +86,8 @@ def test_failed_command_returns_nonzero_exit_code() -> None:
     assert result.status == ExecutionStatus.FAILED
     assert result.exit_code == 1
     assert result.stderr == "failed"
+    assert result.execution_duration_ms is not None
+    assert result.execution_duration_ms >= 0
 
 
 def test_execution_timeout_is_reported() -> None:
@@ -70,6 +96,8 @@ def test_execution_timeout_is_reported() -> None:
         side_effect=subprocess.TimeoutExpired(
             cmd=["bash", "-c", "sleep 60"],
             timeout=1,
+            output=b"partial\n",
+            stderr=b"diagnostic\n",
         ),
     ):
         result = execute_command(
@@ -79,7 +107,40 @@ def test_execution_timeout_is_reported() -> None:
         )
 
     assert result.status == ExecutionStatus.FAILED
+    assert result.exit_code is None
+    assert result.stdout == "partial\n"
+    assert "diagnostic" in result.stderr
     assert "timed out" in result.stderr.lower()
+    assert result.execution_duration_ms is not None
+    assert result.execution_duration_ms >= 0
+
+
+def test_bash_start_failure_has_duration() -> None:
+    with patch("ezcli.execution.subprocess.run", side_effect=FileNotFoundError):
+        result = execute_command("pwd", confirmed=True)
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.exit_code is None
+    assert "Could not start Bash" in result.stderr
+    assert result.execution_duration_ms is not None
+    assert result.execution_duration_ms >= 0
+
+
+def test_bash_smoke_in_requested_directory(tmp_path: Path) -> None:
+    result = execute_command("pwd", confirmed=True, cwd=tmp_path)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.stdout.strip() == str(tmp_path)
+    assert result.execution_duration_ms is not None
+
+
+def test_missing_working_directory_does_not_run_bash_elsewhere(tmp_path: Path) -> None:
+    result = execute_command("pwd", confirmed=True, cwd=tmp_path / "removed")
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.stdout == ""
+    assert result.exit_code is None
+    assert "Could not start Bash" in result.stderr
 
 
 def test_working_directory_is_passed_to_bash(tmp_path: Path) -> None:

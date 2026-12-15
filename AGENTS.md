@@ -84,6 +84,17 @@ Safety is checked twice: once at generation (application) and again at execution
 
 - Prefer `no mouse` design. Prior using only keyboard when working with TUI
 
-## rule by Hao
+## PA traceability (mandatory)
 
-- cập nhật docs khi sửa phần liên quan.
+- Before coding, read `implement_plan.md`, `matrix_check.md` and the relevant PA requirements. Identify task IDs and PA IDs.
+- Every PR changing implementation, tests or PA documents MUST update the affected rows in `matrix_check.md` in the same PR; if none are affected, explain why in the PR description.
+- Record status, code path/symbol, verification command or test ID, actual result, commit/PR reference and date. Never mark Verified/PASS without executed evidence. Use NOT RUN when unavailable.
+- Add missing requirement rows when discovered; preserve traceability and report PA conflicts as blockers rather than silently changing requirements.
+- Downgrade status on regressions. Reviewers must check matrix accuracy and evidence before merge. At release, review TC01–10 and unresolved blockers.
+- Follow the task dependencies and DoD in `implement_plan.md`; do not bypass safety checks to satisfy a test.
+
+## Docs
+- go to /docs/ to read before coding.
+- bug/ for bugs that have in repos.
+- plan/ for phase and task for each member in team. Matrix_check is to check if the codebase satisfy the requirement in PA/
+- PA/ for the knowledge, requirement, design, and testing for this project

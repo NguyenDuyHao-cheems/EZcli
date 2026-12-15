@@ -1,22 +1,12 @@
 """Controlled Bash command execution."""
 
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic_ns
 
-from ezcli.domain.models import ExecutionStatus, SafetyResult
+from ezcli.domain.models import ExecutionResult as ExecutionResult
+from ezcli.domain.models import ExecutionStatus
 from ezcli.safety import check_command
-
-
-@dataclass(frozen=True)
-class ExecutionResult:
-    """Result of a command execution attempt."""
-
-    status: ExecutionStatus
-    safety: SafetyResult
-    stdout: str = ""
-    stderr: str = ""
-    exit_code: int | None = None
 
 
 def execute_command(
@@ -43,6 +33,7 @@ def execute_command(
             stderr="Execution cancelled: user confirmation is required.",
         )
 
+    started_at = monotonic_ns()
     try:
         completed = subprocess.run(
             ["bash", "-c", command],
@@ -68,12 +59,14 @@ def execute_command(
             safety=safety,
             stdout=stdout,
             stderr=f"{stderr}\nCommand timed out after {timeout} seconds.".strip(),
+            execution_duration_ms=(monotonic_ns() - started_at) // 1_000_000,
         )
     except OSError as exc:
         return ExecutionResult(
             status=ExecutionStatus.FAILED,
             safety=safety,
             stderr=f"Could not start Bash: {exc}",
+            execution_duration_ms=(monotonic_ns() - started_at) // 1_000_000,
         )
 
     return ExecutionResult(
@@ -86,4 +79,5 @@ def execute_command(
         stdout=completed.stdout,
         stderr=completed.stderr,
         exit_code=completed.returncode,
+        execution_duration_ms=(monotonic_ns() - started_at) // 1_000_000,
     )
