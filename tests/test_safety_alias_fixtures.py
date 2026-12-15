@@ -277,3 +277,60 @@ def test_alias_validation_cases_fixture() -> None:
         )
         assert actual_valid is case["expected_valid"], case["id"]
         assert actual_code == case["expected_error_code"], case["id"]
+
+
+def test_block_rm_rf_handles_split_long_flags_and_avoids_false_positives() -> None:
+    rules: list[dict[str, Any]] = _load_json("safety_rules_default.json")
+    rule = next(item for item in rules if item["rule_name"] == "block_rm_rf")
+    pattern = re.compile(str(rule["pattern"]), flags=re.IGNORECASE)
+
+    dangerous_variants = [
+        "rm -rf /tmp/example",
+        "rm -fr /tmp/example",
+        "rm -r -f /tmp/example",
+        "rm -f -r /tmp/example",
+        "rm -R -f /tmp/example",
+        "rm --recursive --force /tmp/example",
+        "rm -r --force /tmp/example",
+        "rm --recursive -f /tmp/example",
+        "rm -v -r /tmp/example -f",
+    ]
+    for command in dangerous_variants:
+        match = pattern.search(command)
+        assert match is not None, command
+        matched_text = match.group(0)
+        assert matched_text != "rm", command
+        assert "/tmp/example" in matched_text, command
+
+    safe_variants = [
+        "rm /tmp/example",
+        "rm -r /tmp/my-file",
+        "rm -f /tmp/readme",
+        "rm --force --verbose /tmp/file",
+        "rm -r /tmp/dir && echo -f",
+        "rm -r /tmp/dir; ls -f",
+    ]
+    for command in safe_variants:
+        assert pattern.search(command) is None, command
+
+
+def test_recursive_chmod_chown_avoid_false_positives() -> None:
+    rules: list[dict[str, Any]] = _load_json("safety_rules_default.json")
+    rules_by_name = {str(item["rule_name"]): item for item in rules}
+
+    chmod_pattern = re.compile(
+        str(rules_by_name["warn_chmod_recursive"]["pattern"]),
+        flags=re.IGNORECASE,
+    )
+    assert chmod_pattern.search("chmod -R 755 ./scripts") is not None
+    assert chmod_pattern.search("chmod --recursive 755 ./scripts") is not None
+    assert chmod_pattern.search("chmod --verbose 644 README.md") is None
+    assert chmod_pattern.search("chmod -r notes.txt") is None
+
+    chown_pattern = re.compile(
+        str(rules_by_name["warn_chown_recursive"]["pattern"]),
+        flags=re.IGNORECASE,
+    )
+    assert chown_pattern.search("chown -R user:group /var/www") is not None
+    assert chown_pattern.search("chown --recursive root:root /var/www") is not None
+    assert chown_pattern.search("chown --verbose user:group file") is None

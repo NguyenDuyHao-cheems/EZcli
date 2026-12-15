@@ -2,7 +2,7 @@
   {
     "rule_id": "1a2b3c4d-1001-4a00-8b00-000000000001",
     "rule_name": "block_rm_rf",
-    "pattern": "\\brm\\s+[^;\\n]*-[^\\s;]*r[^\\s;]*f|\\brm\\s+[^;\\n]*-[^\\s;]*f[^\\s;]*r",
+    "pattern": "\\brm(?=\\s)(?=[^;&|\\n]*\\s(?:-[a-z]*r[a-z]*|--recursive)(?=\\s|$|[;&|]))(?=[^;&|\\n]*\\s(?:-[a-z]*f[a-z]*|--force)(?=\\s|$|[;&|]))[^;&|\\n]+",
     "level": "blocked",
     "description": "Lệnh xóa đệ quy cưỡng chế (rm -rf) có thể phá hủy dữ liệu hoặc hệ thống.",
     "is_enabled": true,
@@ -47,7 +47,7 @@
   {
     "rule_id": "2b3c4d5e-2001-4a00-8b00-000000000001",
     "rule_name": "warn_chmod_recursive",
-    "pattern": "\\bchmod\\s+(?:[^\\s;]+\\s+)*(?:-R|--recursive)\\b|\\bchmod\\s+-[^\\s;]*R[^\\s;]*\\b",
+    "pattern": "\\bchmod(?=\\s)[^;&|\\n]*\\s(?:(?-i:-[a-zA-Z]*R[a-zA-Z]*)|--recursive)(?=\\s|$|[;&|])",
     "level": "warning",
     "description": "Thay đổi quyền truy cập đệ quy (chmod -R) có thể ảnh hưởng nhiều tệp tin.",
     "is_enabled": true,
@@ -65,7 +65,7 @@
   {
     "rule_id": "2b3c4d5e-2003-4a00-8b00-000000000003",
     "rule_name": "warn_chown_recursive",
-    "pattern": "\\bchown\\s+(?:[^\\s;]+\\s+)*(?:-R|--recursive)\\b|\\bchown\\s+-[^\\s;]*R[^\\s;]*\\b",
+    "pattern": "\\bchown(?=\\s)[^;&|\\n]*\\s(?:(?-i:-[a-zA-Z]*R[a-zA-Z]*)|--recursive)(?=\\s|$|[;&|])",
     "level": "warning",
     "description": "Thay đổi chủ sở hữu đệ quy (chown -R) có thể ảnh hưởng nhiều tệp tin.",
     "is_enabled": true,

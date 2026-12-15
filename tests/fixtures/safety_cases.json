@@ -156,5 +156,96 @@
     "expected_level": "blocked",
     "expected_rule_names": [],
     "note": "Lệnh rỗng bị chặn (không khớp rule regex nào)"
+  },
+  {
+    "id": "block_rm_split_rf",
+    "command": "rm -r -f /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Tách hai cờ -r và -f thành hai token riêng"
+  },
+  {
+    "id": "block_rm_split_fr",
+    "command": "rm -f -r /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Tách hai cờ -f và -r đảo thứ tự"
+  },
+  {
+    "id": "block_rm_upper_R_f",
+    "command": "rm -R -f /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Dùng cờ viết hoa -R tách riêng với -f"
+  },
+  {
+    "id": "block_rm_long_recursive_force",
+    "command": "rm --recursive --force /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Dùng cờ dài --recursive và --force"
+  },
+  {
+    "id": "block_rm_mixed_r_long_force",
+    "command": "rm -r --force /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Kết hợp cờ ngắn -r và cờ dài --force"
+  },
+  {
+    "id": "block_rm_mixed_long_recursive_f",
+    "command": "rm --recursive -f /tmp/example",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Kết hợp cờ dài --recursive và cờ ngắn -f"
+  },
+  {
+    "id": "block_rm_flags_around_path",
+    "command": "rm -v -r /tmp/example -f",
+    "expected_level": "blocked",
+    "expected_rule_names": ["block_rm_rf"],
+    "note": "Các cờ xen kẽ trước và sau đường dẫn"
+  },
+  {
+    "id": "safe_rm_recursive_only",
+    "command": "rm -r /tmp/my-file",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Chỉ có -r và tên tệp chứa -f không bị nhận nhầm thành rm -rf"
+  },
+  {
+    "id": "safe_rm_force_only",
+    "command": "rm -f /tmp/readme",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Chỉ có -f không kèm đệ quy"
+  },
+  {
+    "id": "safe_rm_force_verbose",
+    "command": "rm --force --verbose /tmp/file",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Cờ dài --verbose chứa chữ r nhưng không phải --recursive"
+  },
+  {
+    "id": "safe_rm_split_across_commands",
+    "command": "rm -r /tmp/dir && echo -f",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Hai cờ nằm ở hai lệnh tách bởi &&"
+  },
+  {
+    "id": "safe_chmod_verbose",
+    "command": "chmod --verbose 644 README.md",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Cờ dài --verbose chứa chữ r không bị nhận nhầm thành -R"
+  },
+  {
+    "id": "safe_chmod_remove_read",
+    "command": "chmod -r notes.txt",
+    "expected_level": "safe",
+    "expected_rule_names": [],
+    "note": "Cờ -r thường (gỡ quyền đọc) không phải -R đệ quy"
   }
 ]
