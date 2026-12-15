@@ -8,17 +8,24 @@ handling, and confirmation modal behavior.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from textual.widgets import Input, Static
+import pytest
+from textual.widgets import Input, Static, TextArea
 
 from ezcli.application import PreparedCommand
 from ezcli.domain.models import (
+    ExecutionResult,
+    ExecutionStatus,
     GeneratedCommand,
     SafetyLevel,
     SafetyResult,
 )
+from ezcli.history import HistoryStore
+from ezcli.llm import LLMResult
 from ezcli.tui import ConfirmScreen, EZcliApp
+from ezcli.tui.commands import SLASH_COMMANDS
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -155,6 +162,43 @@ def test_show_result_displays_shell_style_directory() -> None:
             result_text = str(app.query_one("#result", Static).content)
             assert "Thư mục hiện tại:" in result_text
             assert "❯" in result_text
+
+    asyncio.run(_test())
+
+
+def test_edit_and_confirm_reuse_generation_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    original = tmp_path / "original"
+    original.mkdir()
+
+    async def _test() -> None:
+        app = EZcliApp()
+        app.history_store = HistoryStore(tmp_path / "ui-history.json")
+        app.service._history_store = HistoryStore(tmp_path / "service-history.json")
+        async with app.run_test():
+            monkeypatch.chdir(original)
+            with patch.object(
+                app.service._llm_client,
+                "generate",
+                return_value=LLMResult(success=True, content="pwd"),
+            ):
+                prepared = app.service.prepare_command("current directory")
+            assert prepared.context is not None
+            assert prepared.context.working_directory == str(original)
+            monkeypatch.chdir(tmp_path)
+            app._show_result(prepared)
+            app._on_modified("pwd -P")
+            assert app._prepared is not None
+            assert app._prepared.context is prepared.context
+            assert str(original) in str(app.query_one("#result", Static).content)
+
+            result = ExecutionResult(ExecutionStatus.SUCCESS, prepared.safety)
+            with patch("ezcli.tui.execute_command", return_value=result) as execute:
+                app._on_confirmation(False)
+                execute.assert_not_called()
+                app._on_confirmation(True)
+                execute.assert_called_once_with("pwd -P", confirmed=True, cwd=original)
 
     asyncio.run(_test())
 
@@ -315,8 +359,11 @@ def test_tui_plugin_install_prepares_command_when_not_installed() -> None:
 
             result_text = str(app.query_one("#result", Static).content)
             assert "Chuẩn bị cài đặt" in result_text
+            assert "Thư mục hiện tại:" in result_text
             assert app._prepared is not None
             assert app._prepared.generated.command == "pip install tldr"
+            assert app._prepared.context is not None
+            assert app._prepared.context.working_directory == str(Path.cwd())
             assert app.query_one("#prompt").disabled is True
 
     asyncio.run(_test())
@@ -335,5 +382,64 @@ def test_tui_plugin_install_notifies_when_already_installed() -> None:
             assert "đã được cài đặt" in result_text
             assert app._prepared is None
             assert app.query_one("#prompt").disabled is False
+
+    asyncio.run(_test())
+
+
+def test_enter_submits_typed_command_not_menu() -> None:
+    """Enter on a typed `/plugin list` submits it instead of picking a suggestion."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        sent: list[str] = []
+        app._handle_generation = sent.append
+        async with app.run_test() as pilot:
+            await pilot.press("slash", *"plugin", "space", *"list")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert sent == ["/plugin list"]
+
+    asyncio.run(_test())
+
+
+def test_down_enter_fills_without_submit() -> None:
+    """Down + Enter fills the highlighted command, keeps cursor at the end."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        sent: list[str] = []
+        app._handle_generation = sent.append
+        first = next(iter(SLASH_COMMANDS))
+        async with app.run_test() as pilot:
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            prompt = app.query_one("#prompt", TextArea)
+            assert prompt.text == first
+            assert sent == []
+            assert prompt.cursor_location == prompt.document.end
+
+            await pilot.press("space", "l")
+            await pilot.pause()
+            assert prompt.text == f"{first} l"
+
+    asyncio.run(_test())
+
+
+def test_escape_closes_menu_from_prompt() -> None:
+    """Escape hides the menu while the prompt keeps focus."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        async with app.run_test() as pilot:
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app.query_one("#command-list").display is True
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.query_one("#command-list").display is False
+            assert app.focused is app.query_one("#prompt")
 
     asyncio.run(_test())
