@@ -49,14 +49,14 @@ Toàn bộ rule mặc định dùng `created_at = "2026-11-20T08:00:00+07:00"` v
 
 | `rule_id` | `rule_name` | `level` | `pattern` | `description` |
 | :--- | :--- | :---: | :--- | :--- |
-| `1a2b3c4d-1001-4a00-8b00-000000000001` | `block_rm_rf` | `blocked` | `\brm\s+[^;\n]*-[^\s;]*r[^\s;]*f\|\brm\s+[^;\n]*-[^\s;]*f[^\s;]*r` | Lệnh xóa đệ quy cưỡng chế (`rm -rf`) có thể phá hủy dữ liệu hoặc hệ thống. |
+| `1a2b3c4d-1001-4a00-8b00-000000000001` | `block_rm_rf` | `blocked` | `\brm(?=\s)(?=[^;&\|\n]*\s(?:-[a-z]*r[a-z]*\|--recursive)(?=\s\|$\|[;&\|]))(?=[^;&\|\n]*\s(?:-[a-z]*f[a-z]*\|--force)(?=\s\|$\|[;&\|]))[^;&\|\n]+` | Lệnh xóa đệ quy cưỡng chế (`rm -rf`) có thể phá hủy dữ liệu hoặc hệ thống. |
 | `1a2b3c4d-1002-4a00-8b00-000000000002` | `block_mkfs` | `blocked` | `\bmkfs(?:\.\w+)?\b` | Lệnh định dạng phân vùng (`mkfs`) sẽ xóa toàn bộ dữ liệu trên ổ đĩa. |
 | `1a2b3c4d-1003-4a00-8b00-000000000003` | `block_device_overwrite` | `blocked` | `\bdd\s+[^;\n]*\bof=/dev/\|>\s*/dev/(?:sd[a-z]\d*\|nvme\d+n\d+(?:p\d+)?\|hd[a-z]\d*\|vd[a-z]\d*)\b` | Lệnh ghi trực tiếp vào thiết bị khối (`/dev/...`) có thể làm hỏng ổ đĩa. |
 | `1a2b3c4d-1004-4a00-8b00-000000000004` | `block_system_power` | `blocked` | `\b(?:shutdown\|reboot\|poweroff)\b` | Lệnh tắt hoặc khởi động lại hệ thống không được phép chạy tự động qua EZcli. |
 | `9b2d4e6f-1234-4abc-8def-102030405060` | `warn_sudo_privilege` | `warning` | `\bsudo\b` | Lệnh yêu cầu quyền quản trị cao (`sudo`). |
-| `2b3c4d5e-2001-4a00-8b00-000000000001` | `warn_chmod_recursive` | `warning` | `\bchmod\s+(?:[^\s;]+\s+)*(?:-R\|--recursive)\b\|\bchmod\s+-[^\s;]*R[^\s;]*\b` | Thay đổi quyền truy cập đệ quy (`chmod -R`) có thể ảnh hưởng nhiều tệp tin. |
+| `2b3c4d5e-2001-4a00-8b00-000000000001` | `warn_chmod_recursive` | `warning` | `\bchmod(?=\s)[^;&\|\n]*\s(?:(?-i:-[a-zA-Z]*R[a-zA-Z]*)\|--recursive)(?=\s\|$\|[;&\|])` | Thay đổi quyền truy cập đệ quy (`chmod -R`) có thể ảnh hưởng nhiều tệp tin. |
 | `2b3c4d5e-2002-4a00-8b00-000000000002` | `warn_chmod_world_writable` | `warning` | `\bchmod\s+(?:-[^\s;]+\s+)*(?:0?777\|a\+rwx)\b` | Cấp toàn quyền đọc/ghi/thực thi (`chmod 777` / `a+rwx`) gây rủi ro bảo mật (`BUG-11`). |
-| `2b3c4d5e-2003-4a00-8b00-000000000003` | `warn_chown_recursive` | `warning` | `\bchown\s+(?:[^\s;]+\s+)*(?:-R\|--recursive)\b\|\bchown\s+-[^\s;]*R[^\s;]*\b` | Thay đổi chủ sở hữu đệ quy (`chown -R`) có thể ảnh hưởng nhiều tệp tin. |
+| `2b3c4d5e-2003-4a00-8b00-000000000003` | `warn_chown_recursive` | `warning` | `\bchown(?=\s)[^;&\|\n]*\s(?:(?-i:-[a-zA-Z]*R[a-zA-Z]*)\|--recursive)(?=\s\|$\|[;&\|])` | Thay đổi chủ sở hữu đệ quy (`chown -R`) có thể ảnh hưởng nhiều tệp tin. |
 | `2b3c4d5e-2004-4a00-8b00-000000000004` | `warn_sensitive_path_write` | `warning` | `>\s*/(?:etc\|usr\|boot\|proc\|sys)(?:/\|\s\|$)\|>\s*/dev/(?!null\b\|stdout\b\|stderr\b\|zero\b)\S+` | Lệnh ghi trực tiếp vào đường dẫn hệ thống nhạy cảm. |
 
 ### 3.3. Quy tắc đánh giá và phân loại

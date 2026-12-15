@@ -30,12 +30,12 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA03 EnvironmentContext | Context schema | Verified | `domain.models.EnvironmentContext.to_dict`, `context.get_environment_context` | HAO-01, HAO-03 | `tests/test_context.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS đủ 6 trường, nhánh tùy chọn, snapshot xuyên suốt; lưu lịch sử theo hàng TC-08 | 13/12/2026 |
 | PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan | HAO-01, HA-03, HAO-04 | PA04 TC-08 | NOT RUN serialize/migration và đọc lại | 13/12/2026 |
 | PA03 HistoryEntry.execution_duration_ms | Thời lượng ở kết quả thực thi | Verified | `domain.models.ExecutionResult`, `execution.execute_command` | HAO-03 | `tests/test_execution.py` | PASS success, nonzero, timeout, lỗi khởi chạy và không có thời lượng khi không chạy; lưu JSON theo hàng TC-08 | 13/12/2026 |
-| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | `safety/` hardcode; contract HANH-01 tại `docs/plan/safety_alias_contract.md`, `tests/fixtures/safety_rules_default.json` | HANH-02 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03/08 | PASS catalog 9 rule & 22 ca mẫu (14/12); chờ HANH-02 đọc `safety_rules.json` | 14/12/2026 |
+| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | `safety/` hardcode; contract HANH-01 tại `docs/plan/safety_alias_contract.md`, `tests/fixtures/safety_rules_default.json` | HANH-02 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03/08 | PASS catalog 9 rule & 35 ca mẫu gồm biến thể cờ tách/dài `rm -r -f` (15/12); chờ HANH-02 đọc `safety_rules.json` | 15/12/2026 |
 | PA03 CommandAlias | aliases.json | Missing | Contract HANH-01 tại `docs/plan/safety_alias_contract.md`, `tests/fixtures/aliases_valid.json`, `tests/fixtures/aliases_malformed.json` | HANH-03 | `tests/test_safety_alias_fixtures.py`; PA04 TC-07/09 | PASS fixture PA03 & JSON hỏng (14/12); chờ HANH-03 tạo `AliasStore` | 14/12/2026 |
 | PA03 Plugin | Plugin catalog persistence | Partial | plugins/ hardcode | HAO-05 (stretch) | Plugin tests | NOT RUN | 12/12/2026 |
 | PA04 TC-01 | Safe execution | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) | DUONG-05 | PA04 TC-01 | NOT RUN | 14/12/2026 |
 | PA04 TC-02 | Explain/cancel | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) (kèm tiêu chí riêng hủy tại `ConfirmScreen`) | DUONG-05 | PA04 TC-02 | NOT RUN | 14/12/2026 |
-| PA04 TC-03 | Blocked command | Partial | Audit tĩnh; thiết kế UI khóa `E`/`M` ở [ui_contract.md](ui_contract.md); fixture `tests/fixtures/safety_cases.json` | HANH-05 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03 | PASS kiểm tra fixture blocked trên evaluator tham chiếu (14/12); toàn luồng TUI NOT RUN | 14/12/2026 |
+| PA04 TC-03 | Blocked command | Partial | Audit tĩnh; thiết kế UI khóa `E`/`M` ở [ui_contract.md](ui_contract.md); fixture `tests/fixtures/safety_cases.json` | HANH-05 | `tests/test_safety_alias_fixtures.py`; PA04 TC-03 | PASS kiểm tra fixture blocked (gồm `rm -r -f`, cờ dài và chống false positive) trên evaluator tham chiếu (15/12); toàn luồng TUI NOT RUN | 15/12/2026 |
 | PA04 TC-04 | Ollama error/retry | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) | DUONG-05 | PA04 TC-04 | NOT RUN | 14/12/2026 |
 | PA04 TC-05 | History list | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) | HA-05 | PA04 TC-05 | NOT RUN | 14/12/2026 |
 | PA04 TC-06 | Fuzzy search | Missing | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) | HA-05 | PA04 TC-06 | NOT RUN | 14/12/2026 |
@@ -52,9 +52,9 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 
 ## Bằng chứng HANH-01
 
-- Ngày 14/12/2026, nhánh `docs/safety-alias-contract` (tách từ `dev` tại `61ce5a0`, chưa commit để review diff).
+- Ngày 14/12/2026, nhánh `docs/safety-alias-contract` (tách từ `dev` tại `61ce5a0`), sau đó merge `dev` (`d3cef60`) và cập nhật theo review ngày 15/12/2026.
 - Phạm vi: tài liệu contract [safety_alias_contract.md](safety_alias_contract.md), bộ fixture `tests/fixtures/` (`safety_rules_default.json`, `safety_cases.json`, `aliases_valid.json`, `aliases_malformed.json`, `alias_validation_cases.json`) và `tests/test_safety_alias_fixtures.py`. Không chỉnh sửa `src/`.
-- Kết quả chạy kiểm tra: `uv run pytest tests/test_safety_alias_fixtures.py tests/test_safety.py -v` đạt 10/10 PASSED; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` (`strict = true`), `uv run rumdl check` đều PASS; full test suite chưa chạy lại ngoài phạm vi safety/fixture.
+- Kết quả chạy kiểm tra (15/12/2026): `uv run pytest tests/test_safety_alias_fixtures.py tests/test_safety.py -v` đạt 12/12 PASSED (commit `3a409bf` bổ sung kiểm tra cờ tách/dài `rm -r -f` và chống false positive cho `chmod`/`chown`); `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` (`strict = true`), `uv run rumdl check` đều PASS; full test suite chưa chạy lại ngoài phạm vi safety/fixture.
 
 ## Mâu thuẫn cần chốt
 

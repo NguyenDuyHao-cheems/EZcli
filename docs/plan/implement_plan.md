@@ -93,6 +93,6 @@ Các mâu thuẫn và kết quả kiểm tra được ghi trong [matrix_check.md
 Bộ fixture và test xác minh contract đặt tại:
 
 - `tests/fixtures/safety_rules_default.json` (9 rule mặc định đầy đủ 7 trường `PA03` với UUID v4 cố định).
-- `tests/fixtures/safety_cases.json` (22 ca phân loại `safe`, `warning`, `blocked`, multi-warning, `chmod 777` cho `BUG-11`, chuỗi rỗng).
+- `tests/fixtures/safety_cases.json` (35 ca phân loại `safe`, `warning`, `blocked`, multi-warning, biến thể cờ tách/dài của `rm`, `chmod 777` cho `BUG-11`, chống false positive và chuỗi rỗng).
 - `tests/fixtures/aliases_valid.json`, `tests/fixtures/aliases_malformed.json`, `tests/fixtures/alias_validation_cases.json` (mẫu `PA03`, `PA04 TC-07/TC-09` và `BR-05`).
 - `tests/test_safety_alias_fixtures.py` (unit test xác minh schema, regex và logic tham chiếu, không thực thi lệnh thật).
