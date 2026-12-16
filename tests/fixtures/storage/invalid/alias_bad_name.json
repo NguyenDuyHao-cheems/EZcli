@@ -1,0 +1,29 @@
+[
+  {
+    "alias_id": "2c4e6a80-1b3d-4f5a-9c7e-2468ace01357",
+    "alias_name": "find big logs",
+    "command": "sudo find /var/log -type f -name '*.log' -size +50M",
+    "description": "Tìm file log trên 50MB",
+    "source_history_id": "b4a2d9f3-5c8e-4f2b-8a43-223344556677",
+    "created_at": "2026-12-01T14:22:00+07:00",
+    "updated_at": "2026-12-01T14:22:00+07:00"
+  },
+  {
+    "alias_id": "3d5f7b91-2c4e-4a6b-8d8f-3579bdf12468",
+    "alias_name": "disk_free",
+    "command": "df -h",
+    "description": null,
+    "source_history_id": null,
+    "created_at": "2026-12-03T10:10:00+07:00",
+    "updated_at": "2026-12-03T10:12:30+07:00"
+  },
+  {
+    "alias_id": "4e608ca2-3d5f-4b7c-9e90-468ace023579",
+    "alias_name": "ls-all",
+    "command": "ls -la",
+    "description": "Liệt kê cả tệp ẩn",
+    "source_history_id": "a3f1c8e2-4b7d-4e1a-9f32-112233445566",
+    "created_at": "2026-12-03T10:15:00+07:00",
+    "updated_at": "2026-12-03T10:15:00+07:00"
+  }
+]
