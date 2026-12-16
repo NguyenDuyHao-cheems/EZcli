@@ -1,3 +1,4 @@
+import re
 import sys
 from dataclasses import replace
 from datetime import datetime
@@ -8,9 +9,12 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Static, TextArea
+from textual.widget import Widget
+from textual.widgets import Button, Input, OptionList, Static, TextArea
+from textual.widgets.option_list import Option
 
 from ezcli.application import CommandService, PreparedCommand
 from ezcli.context import format_shell_path, get_environment_context
@@ -19,6 +23,51 @@ from ezcli.execution import execute_command
 from ezcli.history import HistoryStore
 from ezcli.plugins import handle_plugin_command
 from ezcli.safety import check_command
+from ezcli.tui.commands import SLASH_COMMANDS
+
+SLASH_PREFIX_RE = re.compile(r"/\S*")
+
+
+def should_show_command_menu(text: str) -> bool:
+    """Chỉ hiện menu khi đang gõ dở tên lệnh (chưa có khoảng trắng/tham số)."""
+    return SLASH_PREFIX_RE.fullmatch(text) is not None
+
+
+def get_command_list(widget: Widget) -> "CommandOptionList | None":
+    """Lấy menu nếu còn trên màn hình; trả None khi TUI đang đóng."""
+    try:
+        return widget.app.query_one("#command-list", CommandOptionList)
+    except NoMatches:
+        return None
+
+
+class CommandOptionList(OptionList):
+    """OptionList cho slash commands. Enter chỉ chọn khi danh sách có focus."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            if self.highlighted is not None:
+                option = self.get_option_at_index(self.highlighted)
+                if option and option.id:
+                    self.app.post_message(CommandSelected(str(option.id)))
+            return
+        if event.key == "escape":
+            event.stop()
+            event.prevent_default()
+            self.display = False
+            self.app.query_one("#prompt", TextArea).focus()
+            return
+        await super()._on_key(event)
+
+
+class CommandSelected(Message):
+    """Người dùng chọn một lệnh từ CommandOptionList."""
+
+    def __init__(self, command: str) -> None:
+        super().__init__()
+        self.command = command
 
 
 class LeftScrollTextArea(TextArea):
@@ -43,17 +92,42 @@ class PromptTextArea(TextArea):
     """Text area for prompt input (scrollbar defaults to the right)."""
 
     async def _on_key(self, event: events.Key) -> None:
-        """Submit the prompt instead of inserting a newline."""
-        if self.id == "prompt" and event.key == "q":
-            event.stop()
-            event.prevent_default()
-            self.app.exit()
-            return
-        if self.id == "prompt" and event.key == "enter":
-            event.stop()
-            event.prevent_default()
-            self.post_message(PromptSubmitted(self.text))
-            return
+        """Enter luôn gửi prompt, trừ khi prompt chỉ là "/" (mở menu)."""
+        if self.id == "prompt":
+            command_list = get_command_list(self)
+            menu_open = command_list is not None and command_list.display
+
+            if command_list is not None and menu_open and event.key == "escape":
+                event.stop()
+                event.prevent_default()
+                command_list.display = False
+                self.focus()
+                return
+
+            if command_list is not None and menu_open and event.key == "down":
+                event.stop()
+                event.prevent_default()
+                command_list.highlighted = 0
+                command_list.focus()
+                return
+
+            if event.key == "q":
+                event.stop()
+                event.prevent_default()
+                self.app.exit()
+                return
+
+            if event.key == "enter":
+                event.stop()
+                event.prevent_default()
+                if command_list is not None and menu_open and self.text.strip() == "/":
+                    # Chưa có lệnh nào để gửi: chuyển sang chọn trong menu.
+                    command_list.highlighted = 0
+                    command_list.focus()
+                    return
+                self.post_message(PromptSubmitted(self.text))
+                return
+
         await super()._on_key(event)
 
 
@@ -84,6 +158,13 @@ class EZcliApp(App[None]):
         margin: 0 0 1 0;
         padding: 0 1;
 
+    }
+
+    #command-list {
+        height: auto;
+        max-height: 5;
+        margin-bottom: 1;
+        display: none;
     }
 
     #result-scroll {
@@ -119,9 +200,13 @@ class EZcliApp(App[None]):
         self._prepared: PreparedCommand | None = None
         self._last_prompt: str = ""
         self.history_store = HistoryStore(Path(".ezcli_history.json"))
+        self._is_selecting_command = False
 
     def compose(self) -> ComposeResult:
         """Build the application layout."""
+        options = [
+            Option(f"{cmd} - {desc}", id=cmd) for cmd, desc in SLASH_COMMANDS.items()
+        ]
         with Vertical():
             shell_dir = format_shell_path()
             yield Static(f"> {shell_dir} ❯ Nhập yêu cầu để sinh lệnh Bash.\n")
@@ -130,6 +215,7 @@ class EZcliApp(App[None]):
                 placeholder="Ví dụ: liệt kê các file trong thư mục hiện tại",
                 id="prompt",
             )
+            yield CommandOptionList(*options, id="command-list")
             with VerticalScroll(id="result-scroll"):
                 yield Static(
                     "Lệnh được sinh ra sẽ hiển thị tại đây.",
@@ -142,6 +228,28 @@ class EZcliApp(App[None]):
                 id="actions",
                 markup=False,
             )
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        """Hiện/ẩn menu theo nội dung prompt (an toàn khi TUI đang đóng)."""
+        if self._is_selecting_command or event.text_area.id != "prompt":
+            return
+        command_list = get_command_list(event.text_area)
+        if command_list is None:
+            return
+        command_list.display = should_show_command_menu(event.text_area.text)
+
+    def on_command_selected(self, message: CommandSelected) -> None:
+        """Điền lệnh, ẩn menu, trả focus và đặt con trỏ ở cuối."""
+        command_list = get_command_list(self.screen)
+        prompt_widget = self.query_one("#prompt", TextArea)
+        if command_list is not None:
+            command_list.display = False
+
+        self._is_selecting_command = True
+        prompt_widget.load_text(message.command)
+        prompt_widget.move_cursor(prompt_widget.document.end)
+        prompt_widget.focus()
+        self.call_after_refresh(setattr, self, "_is_selecting_command", False)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Generate a command when Enter is pressed in the prompt."""
