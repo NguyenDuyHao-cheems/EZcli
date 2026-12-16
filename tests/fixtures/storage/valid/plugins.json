@@ -1,0 +1,32 @@
+[
+  {
+    "plugin_id": "3a5b7c9d-1e2f-4a6b-8c0d-111213141516",
+    "name": "tldr",
+    "description": "Simplified man pages",
+    "command_name": "tldr",
+    "install_command": "pip install tldr",
+    "uninstall_command": "pip uninstall -y tldr",
+    "is_installed": true,
+    "installed_at": "2026-12-01T10:15:00+07:00"
+  },
+  {
+    "plugin_id": "4b6c8dae-2f30-4b7c-9d1e-222324252627",
+    "name": "fzf",
+    "description": "Fuzzy finder",
+    "command_name": "fzf",
+    "install_command": "sudo apt install -y fzf",
+    "uninstall_command": "sudo apt remove -y fzf",
+    "is_installed": false,
+    "installed_at": null
+  },
+  {
+    "plugin_id": "5c7d9ebf-3041-4c8d-8e2f-333435363738",
+    "name": "jq",
+    "description": "",
+    "command_name": "jq",
+    "install_command": "sudo apt install -y jq",
+    "uninstall_command": "sudo apt remove -y jq",
+    "is_installed": true,
+    "installed_at": null
+  }
+]

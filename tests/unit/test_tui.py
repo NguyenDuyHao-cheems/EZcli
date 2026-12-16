@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from textual.widgets import Input, Static
+from textual.widgets import Input, Static, TextArea
 
 from ezcli.application import PreparedCommand
 from ezcli.domain.models import (
@@ -25,6 +25,7 @@ from ezcli.domain.models import (
 from ezcli.history import HistoryStore
 from ezcli.llm import LLMResult
 from ezcli.tui import ConfirmScreen, EZcliApp
+from ezcli.tui.commands import SLASH_COMMANDS
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -381,5 +382,64 @@ def test_tui_plugin_install_notifies_when_already_installed() -> None:
             assert "đã được cài đặt" in result_text
             assert app._prepared is None
             assert app.query_one("#prompt").disabled is False
+
+    asyncio.run(_test())
+
+
+def test_enter_submits_typed_command_not_menu() -> None:
+    """Enter on a typed `/plugin list` submits it instead of picking a suggestion."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        sent: list[str] = []
+        app._handle_generation = sent.append
+        async with app.run_test() as pilot:
+            await pilot.press("slash", *"plugin", "space", *"list")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert sent == ["/plugin list"]
+
+    asyncio.run(_test())
+
+
+def test_down_enter_fills_without_submit() -> None:
+    """Down + Enter fills the highlighted command, keeps cursor at the end."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        sent: list[str] = []
+        app._handle_generation = sent.append
+        first = next(iter(SLASH_COMMANDS))
+        async with app.run_test() as pilot:
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            prompt = app.query_one("#prompt", TextArea)
+            assert prompt.text == first
+            assert sent == []
+            assert prompt.cursor_location == prompt.document.end
+
+            await pilot.press("space", "l")
+            await pilot.pause()
+            assert prompt.text == f"{first} l"
+
+    asyncio.run(_test())
+
+
+def test_escape_closes_menu_from_prompt() -> None:
+    """Escape hides the menu while the prompt keeps focus."""
+
+    async def _test() -> None:
+        app = EZcliApp()
+        async with app.run_test() as pilot:
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app.query_one("#command-list").display is True
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.query_one("#command-list").display is False
+            assert app.focused is app.query_one("#prompt")
 
     asyncio.run(_test())
