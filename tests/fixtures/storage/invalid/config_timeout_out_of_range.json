@@ -1,0 +1,11 @@
+{
+  "config_id": "11111111-2222-4333-8444-555555555555",
+  "model_name": "qwen2.5-coder:3b",
+  "api_endpoint": "http://localhost:11434",
+  "timeout_seconds": 3,
+  "temperature": 0.2,
+  "default_shell": "bash",
+  "confirm_execution": true,
+  "max_history_entries": 1000,
+  "updated_at": "2026-12-01T09:00:00+07:00"
+}

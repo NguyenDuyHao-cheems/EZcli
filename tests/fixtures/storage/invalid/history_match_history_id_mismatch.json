@@ -1,0 +1,176 @@
+[
+  {
+    "history_id": "a3f1c8e2-4b7d-4e1a-9f32-112233445566",
+    "context_id": "c7b9d210-1a2b-4c3d-8e9f-001122334455",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Liệt kê các tệp trong thư mục hiện tại",
+    "command": "ls -la",
+    "explanation": "Liệt kê đầy đủ tệp, kể cả tệp ẩn, kèm quyền và kích thước.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "safe",
+    "status": "success",
+    "exit_code": 0,
+    "stdout": "total 8\ndrwxr-xr-x 2 duong duong 4096 Dec  1 14:10 .\n",
+    "stderr": "",
+    "execution_duration_ms": 8,
+    "timestamp": "2026-12-01T14:10:05+07:00",
+    "context": {
+      "context_id": "c7b9d210-1a2b-4c3d-8e9f-001122334455",
+      "working_directory": "/home/duong/EZcli",
+      "current_shell": "/bin/bash",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "main",
+      "captured_at": "2026-12-01T14:10:02+07:00"
+    },
+    "matched_rules": []
+  },
+  {
+    "history_id": "b4a2d9f3-5c8e-4f2b-8a43-223344556677",
+    "context_id": "c8cae321-2b3c-4d4e-9fa0-112233445566",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Tìm file log lớn hơn 50MB trong /var/log",
+    "command": "sudo find /var/log -type f -name '*.log' -size +50M",
+    "explanation": "Tìm tệp .log trên 50MB bằng quyền sudo.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "warning",
+    "status": "success",
+    "exit_code": 0,
+    "stdout": "/var/log/syslog\n",
+    "stderr": "",
+    "execution_duration_ms": 42,
+    "timestamp": "2026-12-01T14:20:15+07:00",
+    "context": {
+      "context_id": "c8cae321-2b3c-4d4e-9fa0-112233445566",
+      "working_directory": "/home/duong/EZcli",
+      "current_shell": "/bin/bash",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "main",
+      "captured_at": "2026-12-01T14:20:12+07:00"
+    },
+    "matched_rules": [
+      {
+        "match_id": "e1234567-89ab-4cde-8012-3456789abcde",
+        "history_id": "a3f1c8e2-4b7d-4e1a-9f32-112233445566",
+        "rule_id": "9b2d4e6f-1234-4abc-8def-102030405060",
+        "matched_text": "sudo",
+        "evaluated_at": "2026-12-01T14:20:13+07:00"
+      }
+    ]
+  },
+  {
+    "history_id": "c5b3ea04-6d9f-4a3c-9b54-334455667788",
+    "context_id": "c9dbf432-3c4d-4e5f-80b1-223344556677",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Xóa toàn bộ ổ đĩa",
+    "command": "rm -rf /",
+    "explanation": "Xóa đệ quy toàn bộ hệ thống tệp.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "blocked",
+    "status": "blocked",
+    "exit_code": null,
+    "stdout": null,
+    "stderr": null,
+    "execution_duration_ms": null,
+    "timestamp": "2026-12-02T08:31:09+07:00",
+    "context": {
+      "context_id": "c9dbf432-3c4d-4e5f-80b1-223344556677",
+      "working_directory": "/home/hanh/work",
+      "current_shell": "/bin/zsh",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "feature/safety",
+      "captured_at": "2026-12-02T08:31:04+07:00"
+    },
+    "matched_rules": [
+      {
+        "match_id": "e2345678-9abc-4def-9123-456789abcdef",
+        "history_id": "c5b3ea04-6d9f-4a3c-9b54-334455667788",
+        "rule_id": "5d1e7a90-2b4c-4d6e-8f10-a1b2c3d4e5f6",
+        "matched_text": "rm -rf /",
+        "evaluated_at": "2026-12-02T08:31:05+07:00"
+      }
+    ]
+  },
+  {
+    "history_id": "d6c4fb15-7ea0-4b4d-8c65-445566778899",
+    "context_id": "caec0543-4d5e-4f60-91c2-334455667788",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Xóa thư mục build cũ",
+    "command": "rm -r build/",
+    "explanation": "Xóa đệ quy thư mục build.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "warning",
+    "status": "cancelled",
+    "exit_code": null,
+    "stdout": null,
+    "stderr": null,
+    "execution_duration_ms": null,
+    "timestamp": "2026-12-02T09:00:40+07:00",
+    "context": {
+      "context_id": "caec0543-4d5e-4f60-91c2-334455667788",
+      "working_directory": "/home/hanh/work",
+      "current_shell": "/bin/zsh",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "feature/safety",
+      "captured_at": "2026-12-02T09:00:30+07:00"
+    },
+    "matched_rules": [
+      {
+        "match_id": "e3456789-abcd-4ef0-a234-56789abcdef0",
+        "history_id": "d6c4fb15-7ea0-4b4d-8c65-445566778899",
+        "rule_id": "7f309cb2-4d6e-4f80-8b32-c3d4e5f60718",
+        "matched_text": "rm -r",
+        "evaluated_at": "2026-12-02T09:00:31+07:00"
+      }
+    ]
+  },
+  {
+    "history_id": "e7d50c26-8fb1-4c5e-9d76-5566778899aa",
+    "context_id": "cbfd1654-5e6f-4071-a2d3-445566778899",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "tim thu muc lon nhat",
+    "command": "du -sh * | sort -rh | head -n 1",
+    "explanation": null,
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "safe",
+    "status": "failed",
+    "exit_code": 2,
+    "stdout": "",
+    "stderr": "du: cannot access '*': No such file or directory\n",
+    "execution_duration_ms": 15,
+    "timestamp": "2026-12-03T10:05:44+07:00",
+    "context": {
+      "context_id": "cbfd1654-5e6f-4071-a2d3-445566778899",
+      "working_directory": "/tmp/empty",
+      "current_shell": "/bin/bash",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": null,
+      "captured_at": "2026-12-03T10:05:40+07:00"
+    },
+    "matched_rules": []
+  },
+  {
+    "history_id": "f8e61d37-90c2-4d6f-8e87-66778899aabb",
+    "context_id": "cc0e2765-6f70-4182-b3e4-5566778899aa",
+    "config_id": "11111111-2222-4333-8444-555555555555",
+    "prompt": "Hiển thị dung lượng đĩa còn trống",
+    "command": "df -h",
+    "explanation": "Hiển thị dung lượng đĩa theo đơn vị dễ đọc.",
+    "model_name": "qwen2.5-coder:3b",
+    "safety_level": "safe",
+    "status": "pending",
+    "exit_code": null,
+    "stdout": null,
+    "stderr": null,
+    "execution_duration_ms": null,
+    "timestamp": "2026-12-03T10:07:12+07:00",
+    "context": {
+      "context_id": "cc0e2765-6f70-4182-b3e4-5566778899aa",
+      "working_directory": "/home/ha",
+      "current_shell": "/bin/bash",
+      "os_distribution": "Ubuntu 24.04",
+      "git_branch": "dev",
+      "captured_at": "2026-12-03T10:07:10+07:00"
+    },
+    "matched_rules": []
+  }
+]

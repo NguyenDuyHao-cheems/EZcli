@@ -23,17 +23,17 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 | PA01 NFR-01 | Latency mục tiêu ≤1s | Unverified | Chưa benchmark | HAO-05 | Benchmark | NOT RUN | 12/12/2026 |
 | PA01 NFR-02; PA02 BR-03 | Local processing/data | Partial | llm/ local mặc định | HAO-04 | Local integration | NOT RUN | 12/12/2026 |
 | PA01 NFR-05 | Linux/Bash | Partial | `execution.execute_command` | HAO-03 | `test_bash_smoke_in_requested_directory`, `test_missing_working_directory_does_not_run_bash_elsewhere` | PASS trên Linux/Bash; full suite chưa hoàn tất | 13/12/2026 |
-| PA01 NFR-06–07 | JSON, xử lý lỗi | Partial | `history/`, [ui_contract.md](ui_contract.md); lỗi bị nuốt | HA-02, HAO-04, DUONG-01, DUONG-02 | PA04 TC-04/08/09 | Thiết kế trả `ExecutionOutcome` và báo lỗi storage chờ chốt; kiểm thử NOT RUN | 14/12/2026 |
+| PA01 NFR-06–07 | JSON, xử lý lỗi | Partial | `storage_contract.md`, `history/`, [ui_contract.md](ui_contract.md); lỗi bị nuốt | HA-01, HA-02, HAO-04, DUONG-01, DUONG-02 | `python3 validate_fixtures.py`; TC-04/08/09 | 50/50 đạt trên fixtures với validator tham chiếu; thiết kế `ExecutionOutcome`, báo lỗi storage và chưa có `JsonStore`/test I/O nên giữ Partial | 15/12/2026 |
 | PA01 NFR-08 | Maintainability | Partial | `tests/`, `pyproject.toml` | HAO-05 | Ruff, mypy, pytest, build thủ công | Ruff, mypy, build PASS; pytest còn lỗi baseline bên dưới | 13/12/2026 |
 | PA02 UC01 | Sinh, xác nhận, thực thi | Partial | `application.CommandService.prepare_command`, `tui.EZcliApp._on_confirmation`, `execution.execute_command`, [ui_contract.md](ui_contract.md) | HAO-03, HAO-04, DUONG-01, DUONG-02 | `test_edit_and_confirm_reuse_generation_directory` | PASS kiểm tra giữ context từ sinh lệnh qua sửa và xác nhận; khác biệt hủy ở `ConfirmScreen` chờ chốt; PA04 TC-01–04/10 toàn luồng NOT RUN | 14/12/2026 |
 | PA02 §5.2 | Màn hình gợi ý lệnh hệ thống: gõ `/` hiện menu lệnh kèm mô tả | Verified | `tui.CommandOptionList`, `tui.PromptTextArea._on_key`, `tui.EZcliApp.on_text_area_changed`, `on_command_selected`, `tui.commands.SLASH_COMMANDS`  | PR #16 | `test_enter_submits_typed_command_not_menu`, `test_down_enter_fills_without_submit`, `test_escape_closes_menu_from_prompt`, `test_abort_action_resets_prepared_command`, `test_show_result_displays_shell_style_directory` | PASS 3/3 test bàn phím | 15/12/2026 |
-| PA03 SystemConfig | config.json | Missing | Chưa thấy store | HA-02 | Config tests | NOT RUN | 13/12/2026 |
+| PA03 SystemConfig | config.json | Partial | storage_contract.md §1–§2, §4; chưa có store | HA-01, HA-02 | Config tests | NOT RUN; đường dẫn config dir chờ D1 | 14/12/2026 |
 | PA03 EnvironmentContext | Context schema | Verified | `domain.models.EnvironmentContext.to_dict`, `context.get_environment_context` | HAO-01, HAO-03 | `tests/test_context.py`, `test_edit_and_confirm_reuse_generation_directory` | PASS đủ 6 trường, nhánh tùy chọn, snapshot xuyên suốt; lưu lịch sử theo hàng TC-08 | 13/12/2026 |
-| PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan | HAO-01, HA-03, HAO-04 | PA04 TC-08 | NOT RUN serialize/migration và đọc lại | 13/12/2026 |
+| PA03 HistoryEntry | History schema, stdout/stderr/duration | Partial | `domain.models.HistoryEntry`; contract PA03 trong implementation plan; storage_contract.md §2.1, §6 (migration), fixtures history 7 bản ghi và `migration/` | HAO-01, HA-01, HA-03, HAO-04 | PA04 TC-08; `validate_fixtures.py` | `valid/history.json` đạt `check_history`; 50/50 | 15/12/2026 |
 | PA03 HistoryEntry.execution_duration_ms | Thời lượng ở kết quả thực thi | Verified | `domain.models.ExecutionResult`, `execution.execute_command` | HAO-03 | `tests/test_execution.py` | PASS success, nonzero, timeout, lỗi khởi chạy và không có thời lượng khi không chạy; lưu JSON theo hàng TC-08 | 13/12/2026 |
-| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | safety/ hardcode | HANH-02 | TC-03/08 | NOT RUN | 12/12/2026 |
-| PA03 CommandAlias | aliases.json | Missing | Chưa thấy store | HANH-03 | TC-07/09 | NOT RUN | 12/12/2026 |
-| PA03 Plugin | Plugin catalog persistence | Partial | plugins/ hardcode | HAO-05 (stretch) | Plugin tests | NOT RUN | 12/12/2026 |
+| PA03 SafetyRule/HistoryRuleMatch | Rules JSON, matched_rules | Missing | safety/ hardcode; contract §2 và `valid/safety_rules.json` | HA-01, HANH-02 | TC-03/08 | NOT RUN; danh sách rule chặn mặc định chờ D12 (HANH-01/02); fixture invalid cho rule mặc định bị tắt đã có | 15/12/2026 |
+| PA03 CommandAlias | aliases.json | Missing | Chưa thấy store; contract §2–§3.1 và `valid/aliases.json` | HA-01, HANH-03 | TC-07/09 | NOT RUN; vị trí kiểm tra alias trùng lệnh Linux chờ D7; đã có fixture `alias_trailing_newline` | 15/12/2026 |
+| PA03 Plugin | Plugin catalog persistence | Partial | plugins/ hardcode; contract §2 và `valid/plugins.json` | HA-01, HAO-05 (stretch) | Plugin tests | NOT RUN; store chưa làm (D10); fixture đã bắt `is_installed=false` kèm `installed_at` | 15/12/2026 |
 | PA04 TC-01 | Safe execution | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) | DUONG-05 | PA04 TC-01 | NOT RUN | 14/12/2026 |
 | PA04 TC-02 | Explain/cancel | Partial | Audit tĩnh; thiết kế UI ở [ui_contract.md](ui_contract.md) (kèm tiêu chí riêng hủy tại `ConfirmScreen`) | DUONG-05 | PA04 TC-02 | NOT RUN | 14/12/2026 |
 | PA04 TC-03 | Blocked command | Partial | Audit tĩnh; thiết kế UI khóa `E`/`M` ở [ui_contract.md](ui_contract.md) | HANH-05 | PA04 TC-03 | NOT RUN | 14/12/2026 |
@@ -51,10 +51,29 @@ Baseline 12/12/2026, branch dev. Đây là baseline audit tĩnh, không phải k
 - `pytest --cov=ezcli --cov-report=term-missing --ignore=tests/test_markdown_links.py -k 'not handle_generation_error_updates_result_area and not describe_action_requests_explanation_in_background'` đạt 118 test.
 - Full suite chưa hoàn tất. Hai test worker TUI trên timeout trên baseline. `tests/test_markdown_links.py` fail trên cả baseline lẫn working tree vì ảnh/sơ đồ PA01–02 bị thiếu và hai link trong bug report trỏ sai thư mục.
 
+## Bằng chứng HA-01 (14–15/12/2026)
+
+| Hạng mục DoD | Kết quả | Còn thiếu |
+|---|---|---|
+| Đường dẫn | §1 có config dir, data dir, biến `EZCLI_*`, quyền 0700/0600 | D1 chờ cả nhóm chốt |
+| Schema | Khớp PA03: 9/14+context+matched_rules/7/7/8 trường, enum, khoảng giá trị, UUID v4, ISO 8601 có múi giờ | Phần [đề xuất] §2.1 chờ D8 (Hào, Hạnh). 15/12: §2 đã bổ sung "rule chặn mặc định luôn `is_enabled=true`" và validator bắt được khi nhận danh sách rule mặc định (fixture `rules_default_blocked_disabled`); danh sách thật phải do HANH-01 cung cấp (D12). Đã bỏ ràng buộc "warning phải có match" theo review |
+| Lỗi | §5 có 9 mã `StorageError`, đều giữ nguyên tệp cũ, khớp PA03 §3.2 và §4.2.2 | D4 (tệp hỏng, UI nói gì); D2 (timeout lưu thế nào) ảnh hưởng HAO-03/HAO-04 |
+| Migration | §6 có chính sách additive, idempotent, strict theo tệp | Chưa đối chiếu định dạng `history.json` mà `dev` đang ghi; D6 chờ chốt |
+| Fixtures | Trọn bộ: `valid/` 5 tệp (history 7 bản ghi), `invalid/` 40 tệp + `manifest.json`, `migration/` 1 cặp.  **50/50 đạt** | Chưa có commit/PR; chưa phủ lỗi quyền/I/O; FIFO 1000 để HA-03 sinh trong test |
+
+
+Kết quả chạy 15/12/2026, bố cục `storage_contract.md` + `tests/validate_fixtures.py` + `tests/fixtures/storage/`:
+
+- `python3 tests/validate_fixtures.py`: **50/50 đạt** = 5 tệp valid + 2 kiểm FK với tệp valid thật + 40 tệp invalid cho đúng mã lỗi kỳ vọng + 3 kiểm migration (legacy bị từ chối trước khi migrate, kết quả khớp expected và giữ trường lạ, idempotent). Lần chạy ngày 14/12 dừng vì `FileNotFoundError` do chỉ nhận được validator và `history.json`; cần chạy lại trên bản có đủ tệp.
+- Mỗi tệp invalid đã được xem thông báo lỗi để chắc vỡ đúng lý do định kiểm.
+- Sửa theo review 15/12: (1) `alias_name` dùng `fullmatch`, thêm `alias_trailing_newline`; (2) `is_installed=false` ⇒ `installed_at=null`, thêm `plugins_uninstalled_with_timestamp`; (3) bỏ bắt buộc match cho `warning`, thêm bản ghi `warning/success` không match vào `valid/history.json`; (4) thêm kiểm rule chặn mặc định `is_enabled=true`, thêm `rules_default_blocked_disabled`.
+- Đột biến trên `history.json` (đã chạy 14/12): `blocked` có stdout, `context_id` lệch, `history_id` trùng (`E_DUPLICATE_PK`), timestamp thiếu múi giờ, `success` với exit 1, `command` hai dòng, `blocked` có 2 rule đều bị bắt đúng. `exit_code` âm được chấp nhận, đúng contract.
+- Mã lỗi `E_JSON_MALFORMED`, `E_SHAPE`, `E_SCHEMA_INVALID`, `E_DUPLICATE_PK`, `E_UNIQUE_VIOLATION`, `E_FK_MISSING` khớp contract §5; `E_PERMISSION_DENIED`, `E_IO`, `E_WRITE_BLOCKED_CORRUPT` thuộc JsonStore nên chưa có trong validator.
+
 ## Mâu thuẫn cần chốt
 
 - PA01 §7 và PA04 dùng lại ID TC với mục tiêu khác nhau, ví dụ PA01 TC-02 đo latency và PA04 TC-02 kiểm tra giải thích/hủy. Ghi rõ nguồn khi dẫn test case.
-- PA04 TC-05/06 dùng `.ezcli_history.json` trong cwd, TC-08 dùng `~/.local/share/ezcli/history.json`. Đề xuất một nguồn duy nhất theo TC-08; nhóm xác nhận và cập nhật PA liên quan trước nghiệm thu.
+- PA04 TC-05/06 dùng `.ezcli_history.json` trong cwd, TC-08 dùng `~/.local/share/ezcli/history.json`. Đề xuất một nguồn duy nhất theo TC-08; nhóm xác nhận và cập nhật PA liên quan trước nghiệm thu. HA-01 §1 đề xuất `$XDG_DATA_HOME/ezcli/history.json` (mặc định `~/.local/share/ezcli/history.json`), chờ chốt ở D1.
 - TC01 cần fixture history ban đầu hoặc kiểm tra tăng đúng một bản ghi.
 - TC03 dùng mock LLM và executor spy để kiểm tra blocked mà không thực thi lệnh nguy hiểm.
 - TUI giữ `[M]odify` cho `SAFE`/`WARNING` (khóa `E`/`M` ở `BLOCKED` theo `PA02 UC01 6b`) và hỗ trợ phím `Y`/`N` trong `ConfirmScreen`, đồng thời đề xuất `N`/`Esc` tại `ConfirmScreen` quay về `REVIEW` (khác `PA02 UC01 8b` về `IDLE`) và nạp lệnh từ History đi vào `REVIEW` (khác câu chữ bước 7 `PA02 UC02`); chi tiết ở [ui_contract.md](ui_contract.md), chờ nhóm chốt trên PR #17.
