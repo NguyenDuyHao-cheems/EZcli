@@ -4,9 +4,10 @@
 
 | Thư mục | Tệp | Lý do |
 |---|---|---|
-| Config dir | `config.json`, `safety_rules.json`, `plugins.json` | Cài đặt và danh mục do ứng dụng/người dùng cấu hình |
-| Data dir | `history.json`, `aliases.json` | Dữ liệu phát sinh khi dùng |
+| Config dir | `config.json`, `safety_rules.json`, `aliases.json` | Cài đặt, rule và alias do người dùng cấu hình/chỉnh sửa |
+| Data dir | `history.json`, `plugins.json` | Dữ liệu phát sinh khi dùng và trạng thái cài đặt |
 
+- **D1 đã chốt:** nhóm chọn ánh xạ của `safety_alias_contract.md` §2 (bảng trên). Code nằm ở bảng `FILE_LOCATIONS` trong `ezcli/storage/paths.py`, có test khóa ánh xạ.
 - Config dir = `$XDG_CONFIG_HOME/ezcli` nếu đặt, ngược lại `~/.config/ezcli`. Data dir = `$XDG_DATA_HOME/ezcli`, ngược lại `~/.local/share/ezcli`. **[đề xuất]**
 - Hai biến `EZCLI_CONFIG_DIR` và `EZCLI_DATA_DIR` ghi đè hai thư mục trên. Test dùng chúng trỏ vào thư mục tạm, không bao giờ chạm vào thư mục thật. **[đề xuất]**
 - Thư mục được tạo khi cần với quyền `0700`, tệp `0600`, vì `history.json` chứa stdout/stderr có thể nhạy cảm. **[đề xuất]**
@@ -44,7 +45,7 @@ Giữ đúng chỗ PA03 viết "phải/chỉ":
 
 **Định dạng.** `json.dumps(ensure_ascii=False, indent=2)` cộng một dòng trống cuối tệp, để tiếng Việt đọc được và diff gọn. **[đề xuất]**
 
-**Ghi nguyên tử** [PA03: "ghi qua tệp tạm"]: ghi vào `.<tên>.tmp` cùng thư mục → `flush` + `fsync` → `os.replace()` sang tên thật. Lỗi ở bất kỳ bước nào thì xóa tệp tạm và để nguyên tệp cũ. Không bao giờ ghi trực tiếp đè lên tệp thật.
+**Ghi nguyên tử** [PA03: "ghi qua tệp tạm"]: ghi vào tệp tạm `.<tên>.<ngẫu nhiên>.tmp` cùng thư mục (`mkstemp`, tên duy nhất để hai tiến trình không đè tệp tạm của nhau) → `flush` + `fsync` → `os.replace()` sang tên thật. Lỗi ở bất kỳ bước nào thì xóa tệp tạm và để nguyên tệp cũ. Không bao giờ ghi trực tiếp đè lên tệp thật.
 
 **Thứ tự một lần lưu** [PA03: "kiểm tra trùng PK, kiểm tra FK, rồi ghi"]:
 
@@ -54,7 +55,7 @@ Giữ đúng chỗ PA03 viết "phải/chỉ":
 
 Dữ liệu không hợp lệ thì không chạm vào đĩa.
 
-**Read-modify-write.** `JsonStore` cung cấp một thao tác `update(path, fn)` (đọc → áp `fn` → validate → ghi) để service không tự ghép ba bước. **[đề xuất]**
+**Read-modify-write.** `JsonStore.update(path, fn, default_factory=..., validate=...)` (đọc → áp `fn` → validate → ghi); `fn` phải **trả về** giá trị mới và có thể ném `SchemaViolation` để từ chối (được đổi thành `StorageValidationError`). **[đề xuất]** Chưa có khóa tiến trình (D5 chưa chốt): hai phiên cùng ghi là last-write-wins.
 
 ### 3.1 FK liên tệp
 
@@ -93,12 +94,28 @@ Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 by
 | `E_IO` | Lỗi I/O khác (đầy đĩa, mất thư mục) | Giữ nguyên; xóa tệp tạm |
 | `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất báo hỏng | Giữ nguyên (D4) |
 
+**Lớp ngoại lệ (HA-02).** Mọi lớp kế thừa `StorageError(code, path, detail)`; TUI chỉ cần bắt `StorageError`, store nào cần phân biệt thì bắt lớp con:
+
+| Lớp | Mã |
+|---|---|
+| `StorageReadError` | `E_JSON_MALFORMED`, `E_SHAPE` khi đọc; `E_PERMISSION_DENIED`, `E_IO` khi đọc |
+| `StorageWriteError` | `E_PERMISSION_DENIED`, `E_IO` khi ghi; `E_WRITE_BLOCKED_CORRUPT` |
+| `StorageValidationError` | `E_SCHEMA_INVALID`, `E_DUPLICATE_PK`, `E_UNIQUE_VIOLATION`, `E_FK_MISSING`; `E_SHAPE` khi ghi; dữ liệu không serialize được |
+
+Tên `StorageReadError`/`StorageWriteError` khớp đề xuất trong `safety_alias_contract.md` §4.4; `StorageError` khớp `ui_contract.md`. Hành vi đã chốt trong code:
+
+- `E_WRITE_BLOCKED_CORRUPT` chỉ phát sinh khi gọi `write()` trực tiếp sau một lần đọc báo hỏng. `update()` luôn đọc lại tệp trước, nên báo lại đúng lỗi đọc gốc (nhiều thông tin hơn).
+- Chỉ lỗi **nội dung** (malformed, shape, schema, trùng, FK) mới chặn ghi. Lỗi I/O hoặc quyền khi đọc là tạm thời và không khóa tệp.
+- Khi người dùng sửa tệp tay và lần đọc kế tiếp thành công, việc chặn ghi được gỡ.
+- Đọc chấp nhận BOM UTF-8 (Notepad trên Windows hay thêm); ghi không bao giờ thêm BOM. `NaN`/`Infinity` bị coi là JSON hỏng khi đọc và bị từ chối khi ghi.
+- Tệp được ghi ở dạng nhị phân với `\n`, nên không bị đổi thành CRLF trên Windows.
+
 
 ## 6. Migration
 
 1. **Chuẩn hóa additive và idempotent.** Trường nullable bị thiếu được thêm với giá trị `null` (`explanation`, `context.git_branch`); `matched_rules` thiếu thành `[]`. Trường lạ được **giữ nguyên**; không xóa, không đổi tên.
 2. **Không bịa dữ liệu bắt buộc.** Thiếu trường không-null (vd. `prompt`, `context`, `timestamp`) là `E_SCHEMA_INVALID`, không tự điền.
-3. **Chạy khi đọc, trong bộ nhớ.** Bản migrate chỉ ghi xuống đĩa ở lần lưu bình thường kế tiếp. Trước lần ghi đầu tiên có thay đổi do migrate, sao chép tệp gốc thành `<tên>.pre-migration` (một bản, không ghi đè bản đã có).
+3. **Chạy khi đọc, trong bộ nhớ.** Bản migrate chỉ ghi xuống đĩa ở lần lưu bình thường kế tiếp. Trước lần ghi đầu tiên có thay đổi do migrate, sao chép tệp gốc thành `<tên>.pre-migration` (một bản, không ghi đè bản đã có). HA-02 đã có `JsonStore.backup_once(path)` cho việc này; HA-03 gọi nó.
 4. **Strict theo tệp.** Một bản ghi không hợp lệ làm cả tệp báo `E_SCHEMA_INVALID` kèm chỉ số bản ghi; không tự bỏ bản ghi (tránh mất dữ liệu âm thầm). Xem D6.
 5. **Khi cần đổi schema phá vỡ** (sau 26/12) thì mới thêm cơ chế phiên bản (vd. tệp `meta.json`); ngoài phạm vi HA-01.
 
@@ -129,7 +146,7 @@ validate_fixtures.py   validator tham chiếu, không phụ thuộc thư viện 
 
 `valid/safety_rules.json` chỉ là fixture về **hình dạng** để FK có chỗ trỏ tới; danh mục rule thật là của HANH-01.
 
-Chạy: `python3 validate_fixtures.py`. Kết quả hiện tại: **50/50 đạt** (5 tệp valid, 2 kiểm tra FK, 40 tệp invalid cho đúng mã lỗi kỳ vọng, 3 kiểm tra migration). Với mỗi tệp invalid, tôi đã xem lại thông báo lỗi để chắc nó vỡ đúng lý do định kiểm, không vỡ vì lý do khác.
+Chạy: `python tests/validate_fixtures.py` từ thư mục gốc repo. Kết quả hiện tại: **50/50 đạt** (5 tệp valid, 2 kiểm tra FK, 40 tệp invalid cho đúng mã lỗi kỳ vọng, 3 kiểm tra migration). Với mỗi tệp invalid, tôi đã xem lại thông báo lỗi để chắc nó vỡ đúng lý do định kiểm, không vỡ vì lý do khác.
 
 Fixture **FIFO 1000** không commit tệp 1000 bản ghi; HA-03 sinh trong test bằng hàm dựng `HistoryEntry` hợp lệ rồi thêm 1001 bản ghi.
 
@@ -139,7 +156,7 @@ Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có 
 
 | # | Câu hỏi | Đề xuất của Hà | Người chốt |
 |---|---|---|---|
-| D1 | Ánh xạ tệp ↔ thư mục (§1) | Như bảng §1 | Cả nhóm |
+| D1 | Ánh xạ tệp ↔ thư mục (§1) | **Đã chốt:** theo `safety_alias_contract.md` §2 (alias ở config dir, plugins ở data dir) | Cả nhóm |
 | D2 | Lệnh bị timeout biểu diễn thế nào? PA03 chỉ có 5 status; timeout không phải "chưa chạy" | `status=failed`, `exit_code=124`, `stderr` ghi lý do, duration = thời gian đã chờ | Hào (HAO-03) |
 | D3 | Có ghi bản ghi `pending` không? HAO-04 yêu cầu "lưu đúng một lần" | Service không ghi `pending`; schema vẫn cho phép để không lệch PA03 | Hào |
 | D4 | Tệp hỏng thì sao? | Báo lỗi, không ghi, không tự sao lưu hay khởi tạo lại; người dùng sửa/di chuyển tệp rồi chạy lại | Hào + Dương (UI nói gì) |
@@ -151,3 +168,20 @@ Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có 
 | D10 | Plugin (FR11 là stretch) | Giữ fixture và validator, không triển khai store trước 24/12 | Hào |
 | D11 | FIFO xóa bản ghi được alias tham chiếu: hai tệp, không có giao dịch | Ghi history trước, rồi đặt `source_history_id=null` ở alias. Nếu sập giữa chừng, lần đọc kế tiếp tự sửa tham chiếu treo thành `null` (đúng ý PA03 "alias vẫn hoạt động"). Ghi alias mới có tham chiếu treo vẫn bị từ chối | Hào, Hạnh |
 | D12 | Storage không biết rule nào là "mặc định" nên không tự bắt được việc tắt rule chặn mặc định (PA03 §4.2.2) | Catalog HANH-01 xuất danh sách `rule_id` mặc định cố định; `SafetyRuleStore` nhận danh sách đó và từ chối ghi khi rule trong danh sách có `is_enabled=false` (validator tham chiếu đã mô phỏng bằng `FIXTURE_DEFAULT_BLOCKED`) | Hạnh |
+
+## 10. Triển khai HA-02
+
+Gói `src/ezcli/storage/` (tên mới; nếu `dev` đã có module trùng tên thì đổi tên gói, nội dung không đổi):
+
+| Module | Nội dung |
+|---|---|
+| `errors.py` | `StorageErrorCode` (9 mã §5), `StorageError` và 3 lớp con, `SchemaViolation` (validator ném, không mang đường dẫn) |
+| `validation.py` | `is_uuid4`, `is_int` (loại `bool`), `parse_timestamp` (bắt buộc múi giờ), `require_object`/`require_array`/`require_keys`, `violation` |
+| `paths.py` | `config_dir()`, `data_dir()`, `storage_path(tên)`, bảng `FILE_LOCATIONS`; `EZCLI_*` > `XDG_*` (giá trị tương đối bị bỏ qua) > mặc định |
+| `json_store.py` | `JsonStore.load / write / update / backup_once` |
+| `config_store.py` | `SystemConfig`, `validate_config`, `ConfigStore.load / update / save` |
+
+- `ConfigStore.load()` tạo `config.json` mặc định ở lần chạy đầu (§4) và không bao giờ ghi khi tệp đã tồn tại.
+- `update(**changes)` chỉ cho sửa 7 trường (không gồm `config_id`, `updated_at`); tên trường lạ hoặc không được sửa ném `ValueError`; giá trị sai ném `StorageValidationError` và tệp không đổi. Trường lạ trong tệp được giữ nguyên. `updated_at` tự cập nhật theo đồng hồ (tiêm được khi test).
+- Store của History/Alias/SafetyRule (HA-03, HANH-02/03) dùng lại `JsonStore` và `validation.py`, mỗi store tự viết `validate_*` cho tệp của mình.
+- **Chưa làm (có chủ đích):** khóa `flock` (D5); nối `ConfigStore` vào luồng chạy của ứng dụng (HAO-04). `llm/` hiện chưa đọc `config.json`.
