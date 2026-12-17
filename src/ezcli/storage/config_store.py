@@ -1,4 +1,4 @@
-"""``config.json`` store."""
+"""``config.json`` store (PA03 SystemConfig, storage_contract.md §2 and §4)."""
 
 from __future__ import annotations
 
@@ -111,6 +111,17 @@ def default_config_dict(
     }
 
 
+def _is_http_url(value: object) -> bool:
+    """True for an http(s) URL with a host. ``urlparse`` raises on e.g. ``http://[``."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
 def validate_config(data: object) -> None:
     """Raise ``SchemaViolation`` unless ``data`` is a valid ``config.json``."""
     obj = require_object(data, "config")
@@ -120,9 +131,7 @@ def validate_config(data: object) -> None:
     model = obj["model_name"]
     if not isinstance(model, str) or not model.strip():
         violation("config.model_name: must be a non-empty string")
-    endpoint = obj["api_endpoint"]
-    parsed = urlparse(endpoint) if isinstance(endpoint, str) else None
-    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not _is_http_url(obj["api_endpoint"]):
         violation("config.api_endpoint: must be an http(s) URL")
     timeout = obj["timeout_seconds"]
     if not is_int(timeout) or not isinstance(timeout, int) or not 5 <= timeout <= 120:

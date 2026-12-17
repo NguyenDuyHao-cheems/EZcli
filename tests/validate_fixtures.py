@@ -4,7 +4,7 @@
 Mục đích: kiểm chứng fixtures khớp contract. HA-02/HA-03 có thể chuyển các hàm
 check_* thành validator của JsonStore; mã lỗi (E_*) là phần thuộc contract.
 
-Chạy:  python3 validate_fixtures.py [thư_mục_fixtures/storage]
+Chạy:  python tests/validate_fixtures.py [thư_mục_fixtures/storage]
 Thoát 0 nếu mọi fixture cho kết quả đúng như kỳ vọng.
 """
 
@@ -12,23 +12,30 @@ import json
 import re
 import sys
 import uuid
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any, NoReturn
 from urllib.parse import urlparse
+
+# Parsed JSON of arbitrary shape; validators check the structure themselves.
+type Json = Any
 
 
 class StorageError(Exception):
-    def __init__(self, code, detail):
+    def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
         self.code, self.detail = code, detail
 
 
-def bad(detail, code="E_SCHEMA_INVALID"):
+def bad(detail: str, code: str = "E_SCHEMA_INVALID") -> NoReturn:
     raise StorageError(code, detail)
 
 
 # ---------- primitives ----------
-def is_uuid4(v):
+def is_uuid4(v: object) -> bool:
+    if not isinstance(v, str):
+        return False
     try:
         u = uuid.UUID(v)
         return u.version == 4 and str(u) == v
@@ -36,7 +43,7 @@ def is_uuid4(v):
         return False
 
 
-def ts(v, where):
+def ts(v: object, where: str) -> datetime:
     if not isinstance(v, str):
         bad(f"{where}: timestamp phải là string")
     try:
@@ -48,7 +55,7 @@ def ts(v, where):
     return d
 
 
-def exact_keys(obj, keys, where):
+def exact_keys(obj: Json, keys: Iterable[str], where: str) -> set[str]:
     if not isinstance(obj, dict):
         bad(f"{where}: phải là object")
     missing, extra = set(keys) - set(obj), set(obj) - set(keys)
@@ -58,22 +65,33 @@ def exact_keys(obj, keys, where):
     return extra
 
 
-def nonempty_str(obj, k, where):
+def nonempty_str(obj: Json, k: str, where: str) -> None:
     if not isinstance(obj.get(k), str) or not obj[k].strip():
         bad(f"{where}.{k}: phải là string không rỗng")
 
 
-def pk(obj, k, where):
+def pk(obj: Json, k: str, where: str) -> None:
     if not is_uuid4(obj.get(k)):
         bad(f"{where}.{k}: phải là UUID v4", "E_SCHEMA_INVALID")
 
 
-def is_int(v):
+def is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
 # ---------- per-file checks ----------
-def check_config(d):
+def is_http_url(value: object) -> bool:
+    """urlparse raises ValueError on inputs such as ``http://[``."""
+    if not isinstance(value, str):
+        return False
+    try:
+        u = urlparse(value)
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and bool(u.netloc)
+
+
+def check_config(d: Json) -> None:
     if not isinstance(d, dict):
         raise StorageError("E_SHAPE", "config.json phải là object")
     exact_keys(
@@ -93,8 +111,7 @@ def check_config(d):
     )
     pk(d, "config_id", "config")
     nonempty_str(d, "model_name", "config")
-    u = urlparse(d["api_endpoint"]) if isinstance(d["api_endpoint"], str) else None
-    if not u or u.scheme not in ("http", "https") or not u.netloc:
+    if not is_http_url(d["api_endpoint"]):
         bad("config.api_endpoint: URL http(s) không hợp lệ")
     if not is_int(d["timeout_seconds"]) or not 5 <= d["timeout_seconds"] <= 120:
         bad("config.timeout_seconds: số nguyên 5..120")
@@ -143,10 +160,12 @@ M_KEYS = ["match_id", "history_id", "rule_id", "matched_text", "evaluated_at"]
 NOT_RUN = ("pending", "cancelled", "blocked")
 
 
-def check_history(d):
+def check_history(d: Json) -> None:
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "history.json phải là mảng")
-    seen_h, seen_c, seen_m = set(), set(), set()
+    seen_h: set[str] = set()
+    seen_c: set[str] = set()
+    seen_m: set[str] = set()
     for i, e in enumerate(d):
         w = f"history[{i}]"
         exact_keys(e, H_KEYS, w)
@@ -239,10 +258,13 @@ FIXTURE_DEFAULT_BLOCKED = frozenset(
 )
 
 
-def check_rules(d, default_blocked=FIXTURE_DEFAULT_BLOCKED):
+def check_rules(
+    d: Json, default_blocked: frozenset[str] = FIXTURE_DEFAULT_BLOCKED
+) -> None:
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "safety_rules.json phải là mảng")
-    ids, names = set(), set()
+    ids: set[str] = set()
+    names: set[str] = set()
     for i, r in enumerate(d):
         w = f"rules[{i}]"
         exact_keys(
@@ -286,10 +308,11 @@ def check_rules(d, default_blocked=FIXTURE_DEFAULT_BLOCKED):
 ALIAS_RE = re.compile(r"^[a-zA-Z0-9_-]{1,50}$")
 
 
-def check_aliases(d):
+def check_aliases(d: Json) -> None:
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "aliases.json phải là mảng")
-    ids, names = set(), set()
+    ids: set[str] = set()
+    names: set[str] = set()
     for i, a in enumerate(d):
         w = f"aliases[{i}]"
         exact_keys(
@@ -325,10 +348,11 @@ def check_aliases(d):
         names.add(a["alias_name"])
 
 
-def check_plugins(d):
+def check_plugins(d: Json) -> None:
     if not isinstance(d, list):
         raise StorageError("E_SHAPE", "plugins.json phải là mảng")
-    ids, names = set(), set()
+    ids: set[str] = set()
+    names: set[str] = set()
     for i, p in enumerate(d):
         w = f"plugins[{i}]"
         exact_keys(
@@ -366,7 +390,7 @@ def check_plugins(d):
         names.add(p["name"])
 
 
-CHECKS = {
+CHECKS: dict[str, Callable[[Json], None]] = {
     "config": check_config,
     "history": check_history,
     "aliases": check_aliases,
@@ -376,7 +400,7 @@ CHECKS = {
 
 
 # ---------- FK (liên tệp) ----------
-def check_fk(kind, d, refs):
+def check_fk(kind: str, d: Json, refs: dict[str, Json]) -> None:
     if kind == "history":
         cfg, rule_ids = (
             refs["config"]["config_id"],
@@ -408,7 +432,7 @@ def check_fk(kind, d, refs):
 
 
 # ---------- đọc + migrate ----------
-def load(path):
+def load(path: Path) -> Json:
     raw = Path(path).read_text(encoding="utf-8")
     try:
         return json.loads(raw)
@@ -418,7 +442,7 @@ def load(path):
         ) from None
 
 
-def migrate_history(d):
+def migrate_history(d: Json) -> Json:
     """Chuẩn hóa additive, idempotent.
 
     Thêm trường nullable thiếu = null, matched_rules thiếu = []. Không xóa/đổi tên
@@ -434,10 +458,10 @@ def migrate_history(d):
 
 
 # ---------- runner ----------
-def main(root):
+def main(root: str | Path) -> int:
     root, fails, n = Path(root), 0, 0
 
-    def report(ok, label):
+    def report(ok: bool, label: str) -> None:
         nonlocal fails, n
         n += 1
         if not ok:

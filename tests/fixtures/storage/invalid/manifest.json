@@ -198,5 +198,10 @@
     "kind": "safety_rules",
     "expected_code": "E_SCHEMA_INVALID",
     "note": "rule blocked mặc định bị tắt (danh sách mặc định được tiêm, D12)"
+  },
+  "config_endpoint_malformed.json": {
+    "kind": "config",
+    "expected_code": "E_SCHEMA_INVALID",
+    "note": "api_endpoint 'http://[' làm urlparse ném ValueError; phải thành E_SCHEMA_INVALID"
   }
 }

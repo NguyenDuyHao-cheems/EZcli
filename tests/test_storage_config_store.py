@@ -134,6 +134,9 @@ def test_update_preserves_unknown_fields(tmp_path: Path) -> None:
         ("max_history_entries", 1001),
         ("api_endpoint", "ftp://localhost"),
         ("api_endpoint", "localhost:11434"),
+        ("api_endpoint", "http://["),
+        ("api_endpoint", "http://[::1"),
+        ("api_endpoint", "https://"),
         ("model_name", "   "),
     ],
 )
@@ -258,3 +261,37 @@ def test_utc_clock_is_formatted_with_offset(tmp_path: Path) -> None:
     clock.now = datetime(2026, 12, 17, 2, 0, 0, tzinfo=UTC)
     make_store(path, clock).load()
     assert read_json(path)["updated_at"] == "2026-12-17T02:00:00.000+00:00"
+
+
+MALFORMED_ENDPOINTS = [
+    "http://[",
+    "http://[::1",
+    "https://[",
+    "http://[]x",
+    "",
+    "http://",
+    42,
+]
+
+
+@pytest.mark.parametrize("endpoint", MALFORMED_ENDPOINTS)
+def test_validate_config_never_leaks_a_raw_value_error(endpoint: object) -> None:
+    data = read_json(FIXTURES / "valid" / "config.json")
+    data["api_endpoint"] = endpoint
+    with pytest.raises(SchemaViolation) as info:
+        validate_config(data)
+    assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+
+
+def test_malformed_endpoint_on_disk_is_a_validation_error_and_file_kept(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.json"
+    data = read_json(FIXTURES / "valid" / "config.json")
+    data["api_endpoint"] = "http://["
+    original = json.dumps(data).encode("utf-8")
+    path.write_bytes(original)
+    with pytest.raises(StorageValidationError) as info:
+        make_store(path).load()
+    assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert path.read_bytes() == original
