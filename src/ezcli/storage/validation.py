@@ -61,3 +61,10 @@ def require_keys(obj: Mapping[str, object], keys: Iterable[str], where: str) -> 
     missing = sorted(set(keys) - set(obj))
     if missing:
         violation(f"{where}: missing fields {missing}")
+
+
+def format_timestamp(value: datetime) -> str:
+    """ISO 8601 with offset and millisecond precision (storage_contract.md §2.2)."""
+    if value.tzinfo is None:
+        raise ValueError("naive datetime is not allowed")
+    return value.isoformat(timespec="milliseconds")
