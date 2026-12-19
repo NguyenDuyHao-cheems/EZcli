@@ -1,10 +1,18 @@
+"""Interactive Textual terminal interface for EZcli."""
+
+from __future__ import annotations
+
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
+from urllib.error import URLError
 
+from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -18,7 +26,12 @@ from textual.widgets.option_list import Option
 
 from ezcli.application import CommandService, PreparedCommand
 from ezcli.context import format_shell_path, get_environment_context
-from ezcli.domain.models import GeneratedCommand, HistoryEntry, SafetyLevel
+from ezcli.domain.models import (
+    ExecutionResult,
+    GeneratedCommand,
+    HistoryEntry,
+    SafetyLevel,
+)
 from ezcli.execution import execute_command
 from ezcli.history import HistoryStore
 from ezcli.plugins import handle_plugin_command
@@ -27,18 +40,71 @@ from ezcli.tui.commands import SLASH_COMMANDS
 
 SLASH_PREFIX_RE = re.compile(r"/\S*")
 
+OLLAMA_UNAVAILABLE_MESSAGE = (
+    "Không thể kết nối đến dịch vụ Ollama. Vui lòng kiểm tra tiến trình trên máy."
+)
+
+_DEFAULT_ACTIONS_HINT = "[E]xecute, [M]odify, [D]escribe, [A]bort | Ctrl+Q: Thoát"
+_BLOCKED_ACTIONS_HINT = "[D]escribe, [A]bort | Đã khóa thực thi và sửa (BLOCKED)"
+_BUSY_CANCELABLE_HINT = "Đang xử lý... [Esc]/[A] Hủy chờ | Ctrl+Q: Thoát"
+_EXECUTING_HINT = "Đang thực thi lệnh Bash... (chờ hoàn tất)"
+
+_OLLAMA_CONNECTION_MARKERS = (
+    "could not connect to ollama",
+    "timed out",
+    "ollama is not running",
+    "connection refused",
+    "không thể kết nối đến dịch vụ ollama",
+)
+
+
+class UIState(StrEnum):
+    """Explicit state machine for the main UC01 TUI flow."""
+
+    IDLE = "idle"
+    GENERATING = "generating"
+    REVIEW = "review"
+    EXPLAINING = "explaining"
+    MODIFYING = "modifying"
+    CONFIRMING = "confirming"
+    EXECUTING = "executing"
+
+
+def format_llm_error(exc: BaseException) -> str:
+    """Normalize Ollama connection/timeout failures to the PA04 TC-04 message."""
+    if isinstance(exc, (ConnectionError, TimeoutError, URLError)) or bool(
+        getattr(exc, "is_connection_error", False)
+    ):
+        return OLLAMA_UNAVAILABLE_MESSAGE
+
+    detail = str(exc).strip()
+    lowered = detail.lower()
+    if any(marker in lowered for marker in _OLLAMA_CONNECTION_MARKERS):
+        return OLLAMA_UNAVAILABLE_MESSAGE
+
+    return detail or "Không thể sinh lệnh."
+
 
 def should_show_command_menu(text: str) -> bool:
     """Chỉ hiện menu khi đang gõ dở tên lệnh (chưa có khoảng trắng/tham số)."""
     return SLASH_PREFIX_RE.fullmatch(text) is not None
 
 
-def get_command_list(widget: Widget) -> "CommandOptionList | None":
+def get_command_list(widget: Widget) -> CommandOptionList | None:
     """Lấy menu nếu còn trên màn hình; trả None khi TUI đang đóng."""
     try:
         return widget.app.query_one("#command-list", CommandOptionList)
     except NoMatches:
         return None
+
+
+def _safety_style(level: SafetyLevel) -> tuple[str, str]:
+    """Return (label, Rich color) for a safety level."""
+    if level == SafetyLevel.SAFE:
+        return "SAFE", "green"
+    if level == SafetyLevel.WARNING:
+        return "WARNING", "yellow"
+    return "BLOCKED", "red"
 
 
 class CommandOptionList(OptionList):
@@ -70,24 +136,6 @@ class CommandSelected(Message):
         self.command = command
 
 
-class LeftScrollTextArea(TextArea):
-    """Text area that keeps its vertical scrollbar on the left."""
-
-    async def _on_key(self, event: events.Key) -> None:
-        """Submit the prompt instead of inserting a newline."""
-        if self.id == "prompt" and event.key == "q":
-            event.stop()
-            event.prevent_default()
-            self.app.exit()
-            return
-        if self.id == "prompt" and event.key == "enter":
-            event.stop()
-            event.prevent_default()
-            self.post_message(PromptSubmitted(self.text))
-            return
-        await super()._on_key(event)
-
-
 class PromptTextArea(TextArea):
     """Text area for prompt input (scrollbar defaults to the right)."""
 
@@ -111,12 +159,6 @@ class PromptTextArea(TextArea):
                 command_list.focus()
                 return
 
-            if event.key == "q":
-                event.stop()
-                event.prevent_default()
-                self.app.exit()
-                return
-
             if event.key == "enter":
                 event.stop()
                 event.prevent_default()
@@ -125,6 +167,8 @@ class PromptTextArea(TextArea):
                     command_list.highlighted = 0
                     command_list.focus()
                     return
+                if command_list is not None and menu_open:
+                    command_list.display = False
                 self.post_message(PromptSubmitted(self.text))
                 return
 
@@ -187,20 +231,33 @@ class EZcliApp(App[None]):
     """
 
     BINDINGS = [
-        Binding("q", "quit", "Quit", priority=True, show=False),
-        ("e", "execute_action", "Execute"),
-        ("m", "modify_action", "Modify"),
-        ("d", "describe_action", "Describe"),
-        ("a", "abort_action", "Abort"),
+        Binding("ctrl+q", "quit", "Quit", priority=True, show=False),
+        Binding("e", "execute_action", "Execute"),
+        Binding("m", "modify_action", "Modify"),
+        Binding("d", "describe_action", "Describe"),
+        Binding("a", "abort_action", "Abort"),
+        Binding("escape", "escape_action", "Cancel", show=False),
     ]
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        service: CommandService | None = None,
+        history_store: HistoryStore | None = None,
+    ) -> None:
         super().__init__()
-        self.service = CommandService()
+        self.service = service or CommandService()
+        self.history_store = history_store or HistoryStore(Path(".ezcli_history.json"))
+        self._state: UIState = UIState.IDLE
+        self._request_id: int = 0
         self._prepared: PreparedCommand | None = None
         self._last_prompt: str = ""
-        self.history_store = HistoryStore(Path(".ezcli_history.json"))
         self._is_selecting_command = False
+
+    @property
+    def state(self) -> UIState:
+        """Current state in the UC01 interaction flow."""
+        return self._state
 
     def compose(self) -> ComposeResult:
         """Build the application layout."""
@@ -210,7 +267,6 @@ class EZcliApp(App[None]):
         with Vertical():
             shell_dir = format_shell_path()
             yield Static(f"> {shell_dir} ❯ Nhập yêu cầu để sinh lệnh Bash.\n")
-            # SỬ DỤNG CLASS MỚI ĐÃ ĐỔI TÊN Ở ĐÂY
             yield PromptTextArea(
                 placeholder="Ví dụ: liệt kê các file trong thư mục hiện tại",
                 id="prompt",
@@ -224,14 +280,141 @@ class EZcliApp(App[None]):
                 )
 
             yield Static(
-                "[E]xecute, [M]odify, [D]escribe, [A]bort",
+                _DEFAULT_ACTIONS_HINT,
                 id="actions",
                 markup=False,
             )
 
+    def _next_request_id(self) -> int:
+        self._request_id += 1
+        return self._request_id
+
+    def _is_busy(self) -> bool:
+        return self._state in {
+            UIState.GENERATING,
+            UIState.EXPLAINING,
+            UIState.EXECUTING,
+        }
+
+    def _is_modal_active(self) -> bool:
+        return self._state in {
+            UIState.CONFIRMING,
+            UIState.MODIFYING,
+        } or isinstance(self.screen, ModalScreen)
+
+    def _matches_prepared_request(
+        self,
+        request_id: int,
+        command: str,
+        context_id: str | None,
+    ) -> bool:
+        if request_id != self._request_id or self._prepared is None:
+            return False
+        if self._prepared.generated.command != command:
+            return False
+        if context_id is not None:
+            return (
+                self._prepared.context is not None
+                and self._prepared.context.context_id == context_id
+            )
+        return True
+
+    def _refresh_actions(self) -> None:
+        """Keep the bottom keyboard hint aligned with current UI state."""
+        actions = self.query_one("#actions", Static)
+        if self._state == UIState.EXECUTING:
+            actions.update(_EXECUTING_HINT)
+            return
+        if self._state in {UIState.GENERATING, UIState.EXPLAINING}:
+            actions.update(_BUSY_CANCELABLE_HINT)
+            return
+        if (
+            self._prepared is not None
+            and self._prepared.safety.level == SafetyLevel.BLOCKED
+        ):
+            actions.update(_BLOCKED_ACTIONS_HINT)
+            return
+        actions.update(_DEFAULT_ACTIONS_HINT)
+
+    def _update_result(self, content: str | Text) -> None:
+        """Update the scrollable result area."""
+        self.query_one("#result", Static).update(content)
+
+    def _render_prepared(
+        self,
+        prepared: PreparedCommand,
+        *,
+        explanation: str | None = None,
+        explanation_error: str | None = None,
+    ) -> Text:
+        """Build formatted review text with safety badge, reasons, and cwd."""
+        label, color = _safety_style(prepared.safety.level)
+        directory = prepared.context.working_directory if prepared.context else ""
+        current_dir = format_shell_path(directory or None)
+
+        text = Text()
+        text.append("Mức an toàn: ")
+        text.append(f"[{label}]", style=f"bold {color}")
+        text.append("\nCâu lệnh Bash:\n")
+        text.append(prepared.generated.command, style=color)
+
+        if prepared.safety.reasons:
+            reason_heading = (
+                "Lý do bị chặn:"
+                if prepared.safety.level == SafetyLevel.BLOCKED
+                else "Lý do cảnh báo:"
+            )
+            text.append(f"\n\n{reason_heading}\n", style=f"bold {color}")
+            for reason in prepared.safety.reasons:
+                text.append(f"- {reason}\n", style=color)
+
+        if explanation:
+            text.append("\nGiải thích:\n", style="bold")
+            text.append(explanation)
+        elif explanation_error:
+            text.append(f"\n[Lỗi]: {explanation_error}", style="red")
+
+        text.append(f"\n\nThư mục hiện tại: {current_dir} ❯", style="dim")
+        return text
+
+    def _dispatch_to_ui(self, callback: Callable[..., object], *args: object) -> None:
+        """Invoke a UI callback from a worker thread if the app is still running."""
+        if not self.is_running:
+            return
+        try:
+            self.call_from_thread(callback, *args)
+        except RuntimeError:
+            return
+
+    def _reset_to_idle(self, *, prompt_text: str = "") -> None:
+        """Clear active command state and restore focus to prompt input."""
+        self._prepared = None
+        if not prompt_text:
+            self._last_prompt = ""
+        self._state = UIState.IDLE
+
+        command_list = get_command_list(self.screen)
+        if command_list is not None:
+            command_list.display = False
+
+        prompt_widget = self.query_one("#prompt", TextArea)
+        suppress_menu = bool(prompt_text)
+        if suppress_menu:
+            self._is_selecting_command = True
+        prompt_widget.load_text(prompt_text)
+        prompt_widget.disabled = False
+        prompt_widget.focus()
+        if prompt_text:
+            prompt_widget.move_cursor(prompt_widget.document.end)
+        if suppress_menu:
+            self.call_after_refresh(setattr, self, "_is_selecting_command", False)
+        self._refresh_actions()
+
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Hiện/ẩn menu theo nội dung prompt (an toàn khi TUI đang đóng)."""
         if self._is_selecting_command or event.text_area.id != "prompt":
+            return
+        if self._state != UIState.IDLE:
             return
         command_list = get_command_list(event.text_area)
         if command_list is None:
@@ -253,138 +436,251 @@ class EZcliApp(App[None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Generate a command when Enter is pressed in the prompt."""
+        if (
+            self._is_busy()
+            or self._is_modal_active()
+            or event.input.id == "modified-command"
+        ):
+            return
         prompt = event.value.strip()
         if prompt:
             self._handle_generation(prompt)
 
     def on_prompt_submitted(self, event: PromptSubmitted) -> None:
         """Generate a command when Enter is pressed in the prompt."""
+        if self._is_busy():
+            return
         prompt = event.text.strip()
         if prompt:
             self._handle_generation(prompt)
 
-    def _update_result(self, text: str) -> None:
-        """Update the scrollable result area."""
-        self.query_one("#result", Static).update(text)
-
     def action_execute_action(self) -> None:
         """Start the execute workflow for the prepared command."""
-        if self._prepared is None:
+        if self._is_busy() or self._is_modal_active() or self._prepared is None:
             return
         if self._prepared.safety.level == SafetyLevel.BLOCKED:
-            self._update_result("Lệnh bị chặn và không thể thực thi.")
+            notice = Text("Lệnh bị chặn và không thể thực thi.\n\n", style="bold red")
+            notice.append_text(
+                self._render_prepared(
+                    self._prepared,
+                    explanation=self._prepared.generated.explanation or None,
+                )
+            )
+            self._update_result(notice)
             return
+        self._state = UIState.CONFIRMING
         self.push_screen(ConfirmScreen(self._prepared), self._on_confirmation)
 
     def action_modify_action(self) -> None:
-        """Open the command editor when a command has been generated."""
-        if self._prepared is None:
+        """Open the command editor for SAFE or WARNING commands."""
+        if self._is_busy() or self._is_modal_active() or self._prepared is None:
             return
+        if self._prepared.safety.level == SafetyLevel.BLOCKED:
+            return
+        self._state = UIState.MODIFYING
         self.push_screen(ModifyScreen(self._prepared), self._on_modified)
 
     def action_describe_action(self) -> None:
         """Request and show a description for the prepared command."""
-        if self._prepared is None:
+        if self._is_busy() or self._is_modal_active() or self._prepared is None:
             return
+        request_id = self._next_request_id()
         command = self._prepared.generated.command
+        context_id = (
+            self._prepared.context.context_id
+            if self._prepared.context is not None
+            else None
+        )
+        self._state = UIState.EXPLAINING
+        self._refresh_actions()
         self._update_result("Đang tạo mô tả...")
         self.run_worker(
-            lambda: self._explain_in_background(command),
+            lambda: self._explain_in_background(request_id, command, context_id),
             thread=True,
         )
 
-    def _explain_in_background(self, command: str) -> None:
+    def _explain_in_background(
+        self,
+        request_id: int,
+        command: str,
+        context_id: str | None,
+    ) -> None:
         """Request an explanation without blocking the Textual event loop."""
         try:
             explanation = self.service.explain_command(command)
-        except RuntimeError as exc:
-            self.call_from_thread(self._show_explanation_error, command, str(exc))
+        except Exception as exc:
+            self._dispatch_to_ui(
+                self._show_explanation_error,
+                request_id,
+                command,
+                context_id,
+                format_llm_error(exc),
+            )
             return
-        self.call_from_thread(
+        self._dispatch_to_ui(
             self._show_explanation,
+            request_id,
             command,
+            context_id,
             explanation,
         )
 
-    def _show_explanation(self, command: str, explanation: str) -> None:
-        """Render an explanation if the command is still current."""
-        if self._prepared is None or self._prepared.generated.command != command:
+    def _show_explanation(
+        self,
+        request_id: int,
+        command: str,
+        context_id: str | None,
+        explanation: str,
+    ) -> None:
+        """Render an explanation if the request and command are still current."""
+        if not self._matches_prepared_request(request_id, command, context_id):
             return
-        self._update_result(f"{command}\n\nGiải thích:\n{explanation}")
+        assert self._prepared is not None
+        updated = replace(
+            self._prepared,
+            generated=replace(self._prepared.generated, explanation=explanation),
+        )
+        self._prepared = updated
+        self._state = UIState.REVIEW
+        self._refresh_actions()
+        self._update_result(self._render_prepared(updated, explanation=explanation))
 
-    def _show_explanation_error(self, command: str, error: str) -> None:
-        """Render an explanation error if the command is still current."""
-        if self._prepared is None or self._prepared.generated.command != command:
+    def _show_explanation_error(
+        self,
+        request_id: int,
+        command: str,
+        context_id: str | None,
+        error: str,
+    ) -> None:
+        """Render an explanation error if the request and command are still current."""
+        if not self._matches_prepared_request(request_id, command, context_id):
             return
-        self._update_result(f"{command}\n\n[Lỗi]: {error}")
+        assert self._prepared is not None
+        self._state = UIState.REVIEW
+        self._refresh_actions()
+        self._update_result(
+            self._render_prepared(self._prepared, explanation_error=error)
+        )
+
+    def action_escape_action(self) -> None:
+        """Handle Esc on the main screen without interrupting execution."""
+        if self._state == UIState.EXECUTING or self._is_modal_active():
+            return
+        if self._state in {UIState.GENERATING, UIState.EXPLAINING, UIState.REVIEW}:
+            self.action_abort_action()
 
     def action_abort_action(self) -> None:
-        """Abort the current command workflow and return to prompt input."""
-        self._prepared = None
-        self._last_prompt = ""
-        prompt = self.query_one("#prompt", TextArea)
-        prompt.load_text("")
-        prompt.disabled = False
-        prompt.focus()
+        """Abort current workflow or cancel waiting for a non-execution worker."""
+        if self._state == UIState.EXECUTING or self._is_modal_active():
+            return
+
+        if self._state == UIState.IDLE and self._prepared is None:
+            return
+
+        if self._state == UIState.GENERATING:
+            self._next_request_id()
+            restored = self._last_prompt
+            self._reset_to_idle(prompt_text=restored)
+            self._update_result(
+                "Đã hủy chờ sinh lệnh. Nhập yêu cầu mới rồi nhấn Enter."
+            )
+            return
+
+        if self._state == UIState.EXPLAINING and self._prepared is not None:
+            self._next_request_id()
+            self._show_result(self._prepared)
+            return
+
+        self._next_request_id()
+        self._reset_to_idle()
         self._update_result("Đã hủy. Nhập yêu cầu mới rồi nhấn Enter.")
 
     def _handle_generation(self, prompt: str) -> None:
-        """Generate a command through the real LLM service."""
+        """Generate a command through the configured command service."""
         cleaned_prompt = prompt.strip()
-        # Xử lý lệnh xem lịch sử
-        if cleaned_prompt == "/history":
-            history_text = handle_history_command(self.history_store)
-            self._update_result(history_text)
+        if not cleaned_prompt or self._is_busy():
             return
 
-        # Xử lý lệnh quản lý plugin
+        command_list = get_command_list(self.screen)
+        if command_list is not None:
+            command_list.display = False
+
+        if cleaned_prompt == "/history":
+            try:
+                history_text = handle_history_command(self.history_store)
+            except Exception as exc:
+                self._update_result(
+                    Text(f"[Lỗi]: Không thể đọc lịch sử ({exc}).", style="red")
+                )
+                return
+            self._update_result(Text(history_text))
+            return
+
         if cleaned_prompt == "/plugin" or cleaned_prompt.startswith("/plugin "):
             self._handle_plugin(cleaned_prompt)
             return
 
+        request_id = self._next_request_id()
         self._last_prompt = prompt
         self._prepared = None
+        self._state = UIState.GENERATING
         prompt_widget = self.query_one("#prompt", TextArea)
         prompt_widget.load_text("Đang xử lý...")
         prompt_widget.disabled = True
+        self._refresh_actions()
         self.run_worker(
-            lambda: self._prepare_in_background(prompt),
+            lambda: self._prepare_in_background(request_id, prompt),
             thread=True,
         )
 
-    def _prepare_in_background(self, prompt: str) -> None:
+    def _prepare_in_background(self, request_id: int, prompt: str) -> None:
         """Prepare a command without blocking the Textual event loop."""
         try:
             prepared = self.service.prepare_command(prompt)
-        except RuntimeError as exc:
-            self.call_from_thread(self._show_generation_error, prompt, str(exc))
-            return
         except Exception as exc:
-            self.call_from_thread(
+            self._dispatch_to_ui(
                 self._show_generation_error,
+                request_id,
                 prompt,
-                f"Không thể sinh lệnh: {exc}",
+                format_llm_error(exc),
             )
             return
 
-        self.call_from_thread(self._show_prepared_result, prompt, prepared)
+        self._dispatch_to_ui(
+            self._show_prepared_result,
+            request_id,
+            prompt,
+            prepared,
+        )
 
-    def _show_generation_error(self, prompt: str, error: str) -> None:
-        """Restore the prompt and show a generation error."""
-        prompt_widget = self.query_one("#prompt", TextArea)
-        prompt_widget.load_text(prompt)
-        prompt_widget.disabled = False
-        prompt_widget.focus()
-        self._update_result(f"[Lỗi]: {error}")
+    def _show_generation_error(
+        self,
+        request_id: int,
+        prompt: str,
+        error: str,
+    ) -> None:
+        """Restore the prompt and show a generation error if still current."""
+        if request_id != self._request_id:
+            return
+        self._reset_to_idle(prompt_text=prompt)
+        self._update_result(Text(f"[Lỗi]: {error}", style="red"))
 
-    def _show_prepared_result(self, prompt: str, prepared: PreparedCommand) -> None:
-        """Restore the prompt and show the prepared command."""
+    def _show_prepared_result(
+        self,
+        request_id: int,
+        prompt: str,
+        prepared: PreparedCommand,
+    ) -> None:
+        """Restore the prompt text and show the prepared command if still current."""
+        if request_id != self._request_id:
+            return
         prompt_widget = self.query_one("#prompt", TextArea)
         prompt_widget.load_text(prompt)
         self._show_result(prepared)
 
     def _handle_plugin(self, prompt: str) -> None:
         """Process /plugin slash commands (list, install, remove)."""
+        self._next_request_id()
         parts = prompt.split()
         args = parts[1:]
         result = handle_plugin_command(args)
@@ -399,68 +695,134 @@ class EZcliApp(App[None]):
                 context=context,
             )
             self._prepared = prepared
+            self._state = UIState.REVIEW
             self.query_one("#prompt", TextArea).disabled = True
+            self._refresh_actions()
             directory = format_shell_path(context.working_directory or None)
-            self._update_result(
-                f"{result.message}\n\n"
-                f"Thư mục hiện tại: {directory} ❯\n"
-                "Nhấn 'e' để thực thi lệnh này."
+            label, color = _safety_style(safety.level)
+            text = Text()
+            text.append(f"[{label}] ", style=f"bold {color}")
+            text.append(result.message)
+            if safety.reasons:
+                heading = (
+                    "Lý do bị chặn:"
+                    if safety.level == SafetyLevel.BLOCKED
+                    else "Lý do cảnh báo:"
+                )
+                text.append(f"\n\n{heading}\n", style=f"bold {color}")
+                for reason in safety.reasons:
+                    text.append(f"- {reason}\n", style=color)
+            action_note = (
+                "Lệnh bị chặn và không thể thực thi."
+                if safety.level == SafetyLevel.BLOCKED
+                else "Nhấn 'e' để thực thi lệnh này."
             )
+            text.append(f"\n\nThư mục hiện tại: {directory} ❯\n", style="dim")
+            text.append(
+                action_note, style=color if safety.level == SafetyLevel.BLOCKED else ""
+            )
+            self._update_result(text)
         else:
             self._prepared = None
+            self._state = UIState.IDLE
             self.query_one("#prompt", TextArea).disabled = False
-            self._update_result(result.message)
+            self._refresh_actions()
+            self._update_result(Text(result.message))
 
     def _show_result(self, prepared: PreparedCommand) -> None:
-        """Display a generated command and enable keyboard actions."""
+        """Display a prepared command, its safety label/reasons, and actions."""
         self._prepared = prepared
-
+        self._state = UIState.REVIEW
         self.query_one("#prompt", TextArea).disabled = True
-
-        directory = prepared.context.working_directory if prepared.context else ""
-        current_dir = format_shell_path(directory or None)
-        safety_level = prepared.safety.level
-        if safety_level == SafetyLevel.SAFE:
-            color = "green"
-        elif safety_level == SafetyLevel.WARNING:
-            color = "yellow"
-        else:  # BLOCKED
-            color = "red"
-
-        result_text = (
-            f"Câu lệnh Bash:\n[{color}]{prepared.generated.command}[/{color}]\n\n"
-            f"[dim]Thư mục hiện tại: {current_dir} ❯[/dim]"
+        self._refresh_actions()
+        self._update_result(
+            self._render_prepared(
+                prepared,
+                explanation=prepared.generated.explanation or None,
+            )
         )
-        self._update_result(result_text)
 
     def _on_modified(self, command: str | None) -> None:
-        """Apply an edited command and recalculate its safety level."""
-        if command is None or self._prepared is None:
+        """Apply an edited command, preserve context, and re-check safety."""
+        if self._prepared is None:
+            self._state = UIState.IDLE
+            self._refresh_actions()
             return
-        command = command.strip()
-        if not command:
-            self._update_result("Lệnh không được để trống.")
+        if command is None:
+            self._state = UIState.REVIEW
+            self._refresh_actions()
             return
+        cleaned = command.strip()
+        if not cleaned or "\n" in cleaned or "\r" in cleaned:
+            self._state = UIState.REVIEW
+            self._refresh_actions()
+            error_msg = (
+                "Lệnh không được để trống."
+                if not cleaned
+                else "Chỉ hỗ trợ một dòng lệnh Bash."
+            )
+            notice = Text(f"{error_msg}\n\n", style="red")
+            notice.append_text(
+                self._render_prepared(
+                    self._prepared,
+                    explanation=self._prepared.generated.explanation or None,
+                )
+            )
+            self._update_result(notice)
+            return
+        explanation = (
+            self._prepared.generated.explanation
+            if cleaned == self._prepared.generated.command
+            else ""
+        )
         updated = replace(
             self._prepared,
-            generated=replace(self._prepared.generated, command=command),
-            safety=check_command(command),
+            generated=replace(
+                self._prepared.generated,
+                command=cleaned,
+                explanation=explanation,
+            ),
+            safety=check_command(cleaned),
         )
         self._show_result(updated)
 
     def _on_confirmation(self, confirmed: bool | None) -> None:
-        """Handle execution confirmation or return back to generation view."""
+        """Handle execution confirmation or return back to review."""
         if not confirmed or self._prepared is None:
             if self._prepared is not None:
                 self._show_result(self._prepared)
-            elif self._last_prompt:
-                self._handle_generation(self._last_prompt)
             else:
+                self._state = UIState.IDLE
+                self._refresh_actions()
                 self._update_result("Đã hủy thực thi.")
             return
 
-        prepared = self._prepared
+        if self._prepared.safety.level == SafetyLevel.BLOCKED:
+            self._state = UIState.REVIEW
+            self._refresh_actions()
+            self._update_result(
+                Text("Lệnh bị chặn và không thể thực thi.", style="red")
+            )
+            return
 
+        prepared = self._prepared
+        prompt = self._last_prompt or prepared.generated.prompt
+        request_id = self._next_request_id()
+        self._state = UIState.EXECUTING
+        self._refresh_actions()
+        self._update_result("Đang thực thi lệnh...")
+        self.run_worker(
+            lambda: self._execute_in_background(request_id, prepared, prompt),
+            thread=True,
+        )
+
+    def _execute_in_background(
+        self,
+        request_id: int,
+        prepared: PreparedCommand,
+        prompt: str,
+    ) -> None:
+        """Run the confirmed command in a worker thread without freezing UI."""
         if sys.platform == "win32":
             try:
                 stdout_stream: TextIO = sys.stdout
@@ -479,43 +841,75 @@ class EZcliApp(App[None]):
             cwd=Path(directory) if directory else None,
         )
 
+        final_prepared = replace(prepared, safety=result.safety)
+        history_errors: list[str] = []
         try:
             self.service.record_outcome(
-                prepared,
+                final_prepared,
                 status=result.status,
                 exit_code=result.exit_code,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            history_errors.append(str(exc))
 
         entry = HistoryEntry(
-            prompt=self._last_prompt,
-            command=prepared.generated.command,
-            timestamp=datetime.now(),
-            safety=prepared.safety.level,
+            prompt=prompt,
+            command=final_prepared.generated.command,
+            timestamp=datetime.now().astimezone(),
+            safety=result.safety.level,
             status=result.status,
             exit_code=result.exit_code,
         )
         try:
             self.history_store.save(entry)
-        except Exception as e:
-            print(f"Lỗi lưu lịch sử: {e}")
+        except Exception as exc:
+            history_errors.append(str(exc))
+
+        history_error = "; ".join(history_errors) if history_errors else None
+        self._dispatch_to_ui(
+            self._show_execution_result,
+            request_id,
+            result,
+            history_error,
+        )
+
+    def _show_execution_result(
+        self,
+        request_id: int,
+        result: ExecutionResult,
+        history_error: str | None,
+    ) -> None:
+        """Display command output, surface history save errors, and reset state."""
+        if request_id != self._request_id:
+            return
 
         output = result.stdout or ""
         if result.stderr:
             output = f"{output}\n{result.stderr}".strip()
 
-        output_text = f"\n\n{output}" if output.strip() else ""
+        text = Text()
+        text.append(f"Trạng thái: {result.status.value}\n")
+        text.append(f"Mã thoát: {result.exit_code}")
+        if output.strip():
+            text.append(f"\n\n{output}")
+        if history_error:
+            text.append(
+                f"\n\n[Cảnh báo]: Không thể lưu lịch sử thao tác ({history_error}).",
+                style="yellow",
+            )
 
-        self._update_result(
-            f"Trạng thái: {result.status.value}\n"
-            f"Mã thoát: {result.exit_code}"
-            f"{output_text}"
-        )
+        self._reset_to_idle()
+        self._update_result(text)
 
 
 class ConfirmScreen(ModalScreen[bool]):
     """Ask for explicit confirmation before executing a command."""
+
+    BINDINGS = [
+        Binding("y", "confirm_execution", "Xác nhận", show=False),
+        Binding("n", "cancel_execution", "Hủy", show=False),
+        Binding("escape", "cancel_execution", "Hủy", show=False),
+    ]
 
     def __init__(self, prepared: PreparedCommand) -> None:
         super().__init__()
@@ -523,28 +917,40 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         if self.prepared.safety.level == SafetyLevel.WARNING:
-            reasons = "\n".join(
-                f"- {reason}" for reason in self.prepared.safety.reasons
-            )
-            message = (
-                "CẢNH BÁO: lệnh này có thể ảnh hưởng đến hệ thống.\n\n"
-                f"{self.prepared.generated.command}\n\n"
-                f"Lý do cảnh báo:\n{reasons}\n\n"
-                "Bạn có hiểu rủi ro và vẫn muốn thực thi không?"
-            )
-            confirm_label = "Tôi hiểu, vẫn thực thi"
+            parts = [
+                "CẢNH BÁO: lệnh này có thể ảnh hưởng đến hệ thống.",
+                self.prepared.generated.command,
+            ]
+            if self.prepared.safety.reasons:
+                reasons = "\n".join(
+                    f"- {reason}" for reason in self.prepared.safety.reasons
+                )
+                parts.append(f"Lý do cảnh báo:\n{reasons}")
+            parts.append("Bạn có hiểu rủi ro và vẫn muốn thực thi không? [Y/n]")
+            message = "\n\n".join(parts)
+            confirm_label = "Tôi hiểu, vẫn thực thi (Y)"
         else:
             message = (
                 "Bạn có chắc muốn thực thi lệnh này?\n\n"
                 f"{self.prepared.generated.command}\n\n"
-                f"Mức an toàn: {self.prepared.safety.level.value.upper()}"
+                f"Mức an toàn: {self.prepared.safety.level.value.upper()}\n\n"
+                "Nhấn [Y] để xác nhận hoặc [N]/[Esc] để hủy."
             )
-            confirm_label = "Xác nhận thực thi"
+            confirm_label = "Xác nhận thực thi (Y)"
 
-        yield Static(message)
+        yield Static(message, markup=False)
         with Horizontal():
             yield Button(confirm_label, id="confirm", variant="error")
-            yield Button("Hủy", id="back")
+            yield Button("Hủy (N)", id="back")
+
+    def on_mount(self) -> None:
+        self.query_one("#back", Button).focus()
+
+    def action_confirm_execution(self) -> None:
+        self.dismiss(True)
+
+    def action_cancel_execution(self) -> None:
+        self.dismiss(False)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -553,12 +959,16 @@ class ConfirmScreen(ModalScreen[bool]):
 class ModifyScreen(ModalScreen[str | None]):
     """Collect an edited version of a generated command."""
 
+    BINDINGS = [
+        Binding("escape", "cancel_modify", "Quay lại", show=False),
+    ]
+
     def __init__(self, prepared: PreparedCommand) -> None:
         super().__init__()
         self.prepared = prepared
 
     def compose(self) -> ComposeResult:
-        yield Static("Sửa command rồi nhấn Enter để xác nhận.")
+        yield Static("Sửa command rồi nhấn Enter để xác nhận, Esc để quay lại.")
         yield Input(value=self.prepared.generated.command, id="modified-command")
         with Horizontal():
             yield Button("Lưu", id="save", variant="primary")
@@ -567,7 +977,11 @@ class ModifyScreen(ModalScreen[str | None]):
     def on_mount(self) -> None:
         self.query_one("#modified-command", Input).focus()
 
+    def action_cancel_modify(self) -> None:
+        self.dismiss(None)
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
         self.dismiss(event.value)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
