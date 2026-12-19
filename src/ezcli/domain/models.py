@@ -40,11 +40,37 @@ class GeneratedCommand:
 
 
 @dataclass(frozen=True)
+class SafetyRule:
+    """A regex safety rule persisted in safety_rules.json (PA03)."""
+
+    rule_id: str
+    rule_name: str
+    pattern: str
+    level: SafetyLevel
+    description: str
+    is_enabled: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RuleMatch:
+    """A safety rule match recorded during command evaluation."""
+
+    rule_id: str
+    rule_name: str
+    level: SafetyLevel
+    description: str
+    matched_text: str
+    evaluated_at: datetime
+
+
+@dataclass(frozen=True)
 class SafetyResult:
     """Result returned by the safety checker."""
 
     level: SafetyLevel
     reasons: tuple[str, ...] = ()
+    matched_rules: tuple[RuleMatch, ...] = ()
 
 
 @dataclass(frozen=True)
