@@ -119,7 +119,7 @@ Tên `StorageReadError`/`StorageWriteError` khớp đề xuất trong `safety_al
 4. **Strict theo tệp.** Một bản ghi không hợp lệ làm cả tệp báo `E_SCHEMA_INVALID` kèm chỉ số bản ghi; không tự bỏ bản ghi (tránh mất dữ liệu âm thầm). Xem D6.
 5. **Khi cần đổi schema phá vỡ** (sau 26/12) thì mới thêm cơ chế phiên bản (vd. tệp `meta.json`); ngoài phạm vi HA-01.
 
-**Chưa kiểm chứng:** định dạng `history.json` mà code hiện tại trên `dev` đang ghi. Tôi không có code/audit 12/12 trong tay, nên fixture `migration/` chỉ mô phỏng trường hợp thiếu trường nullable. Hà cần đối chiếu với code thật trước khi chốt, và bổ sung fixture nếu code cũ khác PA03 (đây cũng là phần "migration" trong DoD của HA-03).
+**Định dạng cũ (đã đối chiếu với `history/__init__.py` trên `dev`).** Store cũ ghi mảng các object 6 trường `prompt`, `command`, `timestamp`, `safety`, `status`, `exit_code` (ISO 8601 có múi giờ; `safety` thay cho `safety_level`), mặc định vào `.ezcli_history.json` ở thư mục làm việc, ghi trực tiếp (không nguyên tử) và `load()` ném lỗi thô khi JSON hỏng. Thiếu `history_id`, `context_id`, `config_id`, `model_name`, `explanation`, `stdout`, `stderr`, `execution_duration_ms`, `context` và `matched_rules`, nên theo mục 2 ở trên **không thể** nhập sang schema PA03 mà không bịa dữ liệu: `HistoryStore` mới báo `E_SCHEMA_INVALID` và để nguyên tệp (fixture `migration/history_legacy_v0_domain_entry.json` là đầu ra thật của store cũ).
 
 ## 7. Ranh giới trách nhiệm
 
@@ -137,7 +137,7 @@ Tên `StorageReadError`/`StorageWriteError` khớp đề xuất trong `safety_al
 ```
 fixtures/storage/
   valid/        config, history (7 bản ghi), aliases (3), safety_rules (4), plugins (3)
-  invalid/      40 tệp + manifest.json (tệp → loại, mã lỗi kỳ vọng, ghi chú)
+  invalid/      41 tệp + manifest.json (tệp → loại, mã lỗi kỳ vọng, ghi chú)
   migration/    history_legacy_missing_optional.json  → .expected.json
 validate_fixtures.py   validator tham chiếu, không phụ thuộc thư viện ngoài
 ```
@@ -146,7 +146,7 @@ validate_fixtures.py   validator tham chiếu, không phụ thuộc thư viện 
 
 `valid/safety_rules.json` chỉ là fixture về **hình dạng** để FK có chỗ trỏ tới; danh mục rule thật là của HANH-01.
 
-Chạy: `python tests/validate_fixtures.py` từ thư mục gốc repo. Kết quả hiện tại: **50/50 đạt** (5 tệp valid, 2 kiểm tra FK, 40 tệp invalid cho đúng mã lỗi kỳ vọng, 3 kiểm tra migration). Với mỗi tệp invalid, tôi đã xem lại thông báo lỗi để chắc nó vỡ đúng lý do định kiểm, không vỡ vì lý do khác.
+Chạy: `python tests/validate_fixtures.py` từ thư mục gốc repo. Kết quả hiện tại: **51/51 đạt** (5 tệp valid, 2 kiểm tra FK, 41 tệp invalid cho đúng mã lỗi kỳ vọng, 3 kiểm tra migration). Với mỗi tệp invalid, tôi đã xem lại thông báo lỗi để chắc nó vỡ đúng lý do định kiểm, không vỡ vì lý do khác.
 
 Fixture **FIFO 1000** không commit tệp 1000 bản ghi; HA-03 sinh trong test bằng hàm dựng `HistoryEntry` hợp lệ rồi thêm 1001 bản ghi.
 
@@ -185,3 +185,39 @@ Gói `src/ezcli/storage/` (tên mới; nếu `dev` đã có module trùng tên t
 - `update(**changes)` chỉ cho sửa 7 trường (không gồm `config_id`, `updated_at`); tên trường lạ hoặc không được sửa ném `ValueError`; giá trị sai ném `StorageValidationError` và tệp không đổi. Trường lạ trong tệp được giữ nguyên. `updated_at` tự cập nhật theo đồng hồ (tiêm được khi test).
 - Store của History/Alias/SafetyRule (HA-03, HANH-02/03) dùng lại `JsonStore` và `validation.py`, mỗi store tự viết `validate_*` cho tệp của mình.
 - **Chưa làm (có chủ đích):** khóa `flock` (D5); nối `ConfigStore` vào luồng chạy của ứng dụng (HAO-04). `llm/` hiện chưa đọc `config.json`.
+
+## 11. Triển khai HA-03 (`HistoryStore`)
+
+Module `ezcli/storage/history_store.py`. `format_timestamp` được chuyển sang `validation.py` để dùng chung với `config_store.py`.
+
+| Thành phần | Vai trò |
+|---|---|
+| `HistoryRecord`, `RuleMatchRecord` | Bản ghi bất biến phản chiếu JSON PA03 (`to_dict`/`from_dict`); dùng thẳng `EnvironmentContext`, `SafetyLevel`, `ExecutionStatus` của `domain.models` |
+| `build_history_record(...)` | Ghép prompt, lệnh, `EnvironmentContext`, `ExecutionResult`, danh sách rule khớp thành một `HistoryRecord` (HAO-04 gọi một lần cho mỗi yêu cầu) |
+| `record_to_entry(record)` | Chiếu `HistoryRecord` về `HistoryEntry` 6 trường cũ để UI hiện tại chưa phải đổi |
+| `validate_history(data)` | Mọi bất biến §2.1, kể cả thứ tự thời gian và trùng khóa; chỉ ném `SchemaViolation` |
+| `migrate_history(data)` | Chuẩn hóa additive, idempotent (§6); trả về bản sao và cờ "đã đổi" |
+| `HistoryStore.load()` | Tất cả bản ghi, cũ trước; tạo `[]` lần đầu; migrate trong bộ nhớ, **không** ghi lại |
+| `HistoryStore.get(history_id)` | Một bản ghi hoặc `None` |
+| `HistoryStore.append(record)` | Đọc, validate, FIFO, **một** lần ghi nguyên tử, trả lại bản ghi |
+| `HistoryStore.check_integrity()` | Kiểm FK `config_id`, `rule_id` cho cả tệp (cần các provider) |
+
+Hành vi đã chốt trong code:
+
+- **FIFO.** Giới hạn lấy từ `max_entries()` (thường là `config.max_history_entries`), kẹp trong 1..1000. Vượt giới hạn thì bỏ phần đầu mảng trong **cùng** lần ghi.
+- **D11 (đã triển khai phía history).** Sau khi ghi history thành công, store gọi `on_evicted(ids)` với các `history_id` vừa bị loại; HAO-04 nối callback này tới `AliasStore.clear_source_history`. Callback ném `StorageError` thì `append` vẫn thành công (không báo lỗi giả gây ghi trùng), các id được giữ trong `pending_evicted` và gửi lại ở lần `append` kế tiếp. Phần "alias tự sửa tham chiếu treo khi đọc" thuộc `AliasStore` (HANH-03), chưa có.
+- **FK.** Chỉ kiểm khi ghi (`append`) và khi gọi `check_integrity()`; đọc thường không kiểm FK. Bỏ qua nếu không truyền provider.
+- **Migration.** Lần `append` đầu tiên lên tệp cần migrate sao chép tệp gốc thành `history.json.pre-migration` (một lần, không ghi đè) rồi mới ghi. Trường lạ được giữ. Thiếu trường bắt buộc không-null là `E_SCHEMA_INVALID`, tệp không đổi.
+- **Strict theo tệp (D6).** Một bản ghi hỏng làm cả tệp báo lỗi, kèm chỉ số bản ghi; ghi bị chặn như mọi tệp hỏng (§5).
+- Bản ghi có `timestamp` không múi giờ bị từ chối bằng `E_SCHEMA_INVALID` (không rò `ValueError`).
+- Thời gian: một lần `append` ở 1000 bản ghi mất khoảng 130 ms, `load` khoảng 90 ms (sandbox Linux). HA-04 nên giữ danh sách trong bộ nhớ thay vì gọi `load()` mỗi lần gõ phím khi tìm kiếm.
+
+Quy tắc ánh xạ trong `build_history_record` (đối chiếu `ExecutionResult` thật, mặc định `stdout=""`, `stderr=""`):
+
+- Lệnh không chạy (`pending`, `cancelled`, `blocked`): `stdout`, `stderr`, `exit_code`, `execution_duration_ms` đều thành `null`, dù `ExecutionResult` có `""`.
+- Lệnh đã chạy: giữ `stdout`, `stderr`, thời lượng; `execution_duration_ms` bị thiếu là lỗi lập trình (`ValueError`). `success` mà `exit_code=None` thành 0.
+- `failed` mà `exit_code=None` (lỗi khởi chạy, timeout) thành `FAILED_WITHOUT_EXIT_CODE = -1`, vì PA03 chỉ cho null khi chưa chạy. Giá trị này chờ D2; nếu HAO-03 tự đặt `exit_code` (đề xuất 124 cho timeout) thì hằng này chỉ còn là phương án dự phòng.
+- `explanation=""` thành `null`.
+- Mỗi rule khớp thành một `RuleMatchRecord` với `match_id` mới và `history_id` của bản ghi cha. `SafetyResult` hiện có chưa có `matched_rules` (mở rộng ở HANH-02), nên hàm nhận bất kỳ đối tượng có `rule_id`, `matched_text`, `evaluated_at`.
+- `recorded_at` phải lấy sau khi lệnh chạy xong (hoặc bị từ chối); nếu sớm hơn `evaluated_at` thì `append` báo `E_SCHEMA_INVALID`.
+- `blocked` mà không có rule khớp (ví dụ lệnh rỗng theo `safety_alias_contract.md` §3.3) bị từ chối ở schema. TUI bỏ qua đầu vào rỗng trước pipeline (TC-10) nên không được xảy ra; nếu xảy ra thì `append` ném lỗi thay vì ghi dữ liệu sai.

@@ -14,6 +14,7 @@ from ezcli.storage.errors import StorageErrorCode, StorageValidationError
 from ezcli.storage.json_store import JsonStore, JsonValue
 from ezcli.storage.paths import storage_path
 from ezcli.storage.validation import (
+    format_timestamp,
     is_int,
     is_uuid4,
     parse_timestamp,
@@ -43,13 +44,6 @@ Clock = Callable[[], datetime]
 
 def _local_now() -> datetime:
     return datetime.now().astimezone()
-
-
-def format_timestamp(value: datetime) -> str:
-    """ISO 8601 with offset and millisecond precision (storage_contract.md §2.2)."""
-    if value.tzinfo is None:
-        raise ValueError("naive datetime is not allowed")
-    return value.isoformat(timespec="milliseconds")
 
 
 @dataclass(frozen=True)
