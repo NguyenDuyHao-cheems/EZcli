@@ -20,14 +20,18 @@ from ezcli.domain.models import (
 from ezcli.storage.history_store import (
     NOT_RUN_STATUSES,
     HistoryRecord,
+    HistoryStore,
     RuleMatchRecord,
 )
 
+# ``ExecutionResult.exit_code`` is None when a command was attempted but produced no
+# exit status (launch error, timeout). PA03 only allows null for "did not run", and
+# the contract accepts negative values, so use -1 until decision D2 fixes the value.
 FAILED_WITHOUT_EXIT_CODE: Final = -1
 
 
 class RuleMatchLike(Protocol):
-    """What the safety checker reports for one matched rule."""
+    """What the safety checker reports for one matched rule (HANH-01 ``RuleMatch``)."""
 
     @property
     def rule_id(self) -> str: ...
@@ -110,7 +114,7 @@ def record_to_entry(record: HistoryRecord) -> HistoryEntry:
     """Project a stored record onto the existing 6-field domain ``HistoryEntry``.
 
     Lets current UI code that lists ``HistoryEntry`` keep working until the history
-    UI reads ``HistoryRecord`` directly.
+    UI (DUONG-03) reads ``HistoryRecord`` directly.
     """
     return HistoryEntry(
         prompt=record.prompt,
@@ -120,3 +124,17 @@ def record_to_entry(record: HistoryRecord) -> HistoryEntry:
         status=record.status,
         exit_code=record.exit_code,
     )
+
+
+class HistoryEntryView:
+    """Read-only view with ``load() -> list[HistoryEntry]`` for existing UI code.
+
+    ``/history`` formatting only needs the 6-field domain ``HistoryEntry``; this keeps
+    it working on top of the PA03 store until DUONG-03 reads ``HistoryRecord``.
+    """
+
+    def __init__(self, store: HistoryStore) -> None:
+        self._store = store
+
+    def load(self) -> list[HistoryEntry]:
+        return [record_to_entry(record) for record in self._store.load()]

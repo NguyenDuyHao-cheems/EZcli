@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -16,14 +17,15 @@ from textual.widgets import Input, Static, TextArea
 from ezcli.application import CommandService, PreparedCommand
 from ezcli.context import format_shell_path
 from ezcli.domain.models import (
+    EnvironmentContext,
     ExecutionResult,
     ExecutionStatus,
     GeneratedCommand,
     SafetyLevel,
     SafetyResult,
 )
-from ezcli.history import HistoryStore
 from ezcli.llm import LLMResult
+from ezcli.storage import HistoryRecorder, create_history_recorder
 from ezcli.tui import (
     OLLAMA_UNAVAILABLE_MESSAGE,
     ConfirmScreen,
@@ -55,13 +57,18 @@ def _make_prepared(
     )
 
 
+def _recorder(tmp_path: Path, history_name: str = "history.json") -> HistoryRecorder:
+    """PA03 history recorder whose config and history live under tmp_path."""
+    return create_history_recorder(
+        config_path=tmp_path / "config.json",
+        history_path=tmp_path / history_name,
+    )
+
+
 def _isolated_app(tmp_path: Path) -> EZcliApp:
     """Create an EZcliApp backed by temporary history files."""
-    service = CommandService(history_store=HistoryStore(tmp_path / "service.json"))
-    return EZcliApp(
-        service=service,
-        history_store=HistoryStore(tmp_path / "ui.json"),
-    )
+    service = CommandService(history_recorder=_recorder(tmp_path))
+    return EZcliApp(service=service)
 
 
 def _ui_state(app: EZcliApp) -> UIState:
@@ -131,8 +138,7 @@ def test_whitespace_prompt_is_ignored_without_llm_or_history(tmp_path: Path) -> 
             assert app._prepared is None
             assert app._state == UIState.IDLE
             assert app.focused is app.query_one("#prompt")
-            assert not (tmp_path / "service.json").exists()
-            assert not (tmp_path / "ui.json").exists()
+            assert not (tmp_path / "history.json").exists()
 
     asyncio.run(_test())
 
@@ -334,9 +340,7 @@ def test_edit_and_confirm_reuse_generation_directory(
     original.mkdir()
 
     async def _test() -> None:
-        app = EZcliApp()
-        app.history_store = HistoryStore(tmp_path / "ui-history.json")
-        app.service._history_store = HistoryStore(tmp_path / "service-history.json")
+        app = EZcliApp(service=CommandService(history_recorder=_recorder(tmp_path)))
         async with app.run_test() as pilot:
             monkeypatch.chdir(original)
             with patch.object(
@@ -718,8 +722,7 @@ def test_confirm_screen_keyboard_n_and_esc_return_to_review_without_history(
                 assert app._prepared is None
 
             mock_execute.assert_not_called()
-            assert not (tmp_path / "service.json").exists()
-            assert not (tmp_path / "ui.json").exists()
+            assert not (tmp_path / "history.json").exists()
 
     asyncio.run(_test())
 
@@ -757,8 +760,9 @@ def test_history_command_surfaces_malformed_json_error_without_crashing(
         bad_history = tmp_path / "bad_history.json"
         bad_history.write_text("{broken", encoding="utf-8")
         app = EZcliApp(
-            service=CommandService(history_store=HistoryStore(tmp_path / "svc.json")),
-            history_store=HistoryStore(bad_history),
+            service=CommandService(
+                history_recorder=_recorder(tmp_path, "bad_history.json")
+            ),
         )
         async with app.run_test():
             app._handle_generation("/history")
@@ -774,26 +778,32 @@ def test_history_command_with_brackets_renders_without_markup_error(
     tmp_path: Path,
 ) -> None:
     """Valid history entries containing [...] render safely without Rich errors."""
-    from datetime import datetime
-
-    from ezcli.domain.models import HistoryEntry
 
     async def _test() -> None:
-        history_store = HistoryStore(tmp_path / "ui.json")
-        history_store.save(
-            HistoryEntry(
-                prompt="check file [a]",
-                command="[ -f a.txt ] && echo [ok]",
-                timestamp=datetime(2026, 12, 19, 10, 0, 0),
-                safety=SafetyLevel.SAFE,
+        recorder = _recorder(tmp_path)
+        context = EnvironmentContext(
+            context_id="c7b9d210-1a2b-4c3d-8e9f-001122334455",
+            working_directory=str(tmp_path),
+            current_shell="/bin/bash",
+            os_distribution="Ubuntu 24.04",
+            git_branch=None,
+            captured_at=datetime.now().astimezone(),
+        )
+        recorder.record(
+            prompt="check file [a]",
+            command="[ -f a.txt ] && echo [ok]",
+            explanation=None,
+            context=context,
+            result=ExecutionResult(
                 status=ExecutionStatus.SUCCESS,
+                safety=SafetyResult(level=SafetyLevel.SAFE),
+                stdout="",
+                stderr="",
                 exit_code=0,
-            )
+                execution_duration_ms=2,
+            ),
         )
-        app = EZcliApp(
-            service=CommandService(history_store=HistoryStore(tmp_path / "svc.json")),
-            history_store=history_store,
-        )
+        app = EZcliApp(service=CommandService(history_recorder=recorder))
         async with app.run_test():
             app._handle_generation("/history")
             result_text = str(app.query_one("#result", Static).content)

@@ -9,7 +9,12 @@ from ezcli.storage.errors import (
     StorageValidationError,
     StorageWriteError,
 )
-from ezcli.storage.history_mapping import build_history_record, record_to_entry
+from ezcli.storage.history_mapping import (
+    HistoryEntryView,
+    build_history_record,
+    record_to_entry,
+)
+from ezcli.storage.history_recorder import HistoryRecorder, create_history_recorder
 from ezcli.storage.history_store import (
     HistoryRecord,
     HistoryStore,
@@ -22,7 +27,9 @@ from ezcli.storage.paths import config_dir, data_dir, storage_path
 
 __all__ = [
     "ConfigStore",
+    "HistoryEntryView",
     "HistoryRecord",
+    "HistoryRecorder",
     "HistoryStore",
     "JsonStore",
     "JsonValue",
@@ -36,6 +43,7 @@ __all__ = [
     "SystemConfig",
     "build_history_record",
     "config_dir",
+    "create_history_recorder",
     "data_dir",
     "migrate_history",
     "record_to_entry",
