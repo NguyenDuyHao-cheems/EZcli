@@ -120,6 +120,19 @@ class ExecutionResult:
 
 
 @dataclass(frozen=True)
+class CommandAlias:
+    """A persisted command alias (PA03 CommandAlias)."""
+
+    alias_id: str
+    alias_name: str
+    command: str
+    description: str | None
+    source_history_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
 class HistoryEntry:
     """A locally stored command operation."""
 
