@@ -1,0 +1,98 @@
+name: Task tracking (not CI)
+on:
+  issues:
+    types: [opened, closed, reopened]
+  pull_request_target:
+    branches: [dev]
+    types: [opened, reopened, ready_for_review, converted_to_draft, closed, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  update-task-labels:
+    runs-on: ubuntu-latest
+    steps:
+      # This only updates metadata, never checks out or executes PR content.
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const repo = context.repo;
+            const tag = 'ezcli-task';
+            const depTag = 'blocked:dependency';
+            const prefix = 'status:';
+            const names = issue => issue.labels.map(x => typeof x === 'string' ? x : x.name);
+            const completed = issue => issue && issue.state === 'closed' && issue.state_reason === 'completed';
+            const statuses = {todo:'b8cdec', 'in-progress':'1d76db', blocked:'d73a4a', 'in-review':'fbca04', done:'0e8a16'};
+            const ensureLabel = async (name, color) => {
+              try {
+                await github.rest.issues.getLabel({...repo, name});
+              } catch (err) {
+                if (err.status !== 404) throw err;
+                try {
+                  await github.rest.issues.createLabel({...repo, name, color});
+                } catch (race) {
+                  if (race.status !== 422) throw race;
+                }
+              }
+            };
+            const setStatus = async (issue, status, dependency = false) => {
+              const old = names(issue);
+              const target = prefix + status;
+              const wanted = [target, ...(dependency ? [depTag] : [])];
+              const managed = old.filter(n => n.startsWith(prefix) || n === depTag);
+              if (wanted.every(n => old.includes(n)) && managed.every(n => wanted.includes(n))) return;
+              await ensureLabel(target, statuses[status]);
+              if (dependency) await ensureLabel(depTag, 'd93f0b');
+              const add = wanted.filter(n => !old.includes(n));
+              if (add.length) await github.rest.issues.addLabels({...repo, issue_number:issue.number, labels:add});
+              for (const name of managed.filter(n => !wanted.includes(n))) {
+                try {
+                  await github.rest.issues.removeLabel({...repo, issue_number:issue.number, name});
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                }
+              }
+            };
+            if (context.eventName === 'pull_request_target') {
+              const pr = context.payload.pull_request;
+              // Only trusted same-repo contributor PRs may change issue status.
+              if (pr.head.repo?.full_name !== pr.base.repo?.full_name ||
+                  !['OWNER','MEMBER','COLLABORATOR'].includes(pr.author_association)) return;
+              const refs = [...(pr.body || '').matchAll(/^\s*(?:closes|fixes|resolves)\s+#(\d+)\s*$/gim)];
+              for (const ref of refs) {
+                const {data:issue} = await github.rest.issues.get({...repo, issue_number:Number(ref[1])});
+                if (issue.pull_request || !names(issue).includes(tag)) continue;
+                if (completed(issue)) await setStatus(issue, 'done');
+                else if (issue.state === 'open' && !names(issue).includes(prefix+'blocked')) {
+                  if (context.payload.action === 'closed') {
+                    if (!pr.merged && names(issue).includes(prefix+'in-review')) await setStatus(issue,'in-progress');
+                  } else {
+                    await setStatus(issue, pr.draft ? 'in-progress' : 'in-review');
+                  }
+                }
+              }
+            }
+            // Reconcile dependency readiness and closure; manual blockers are untouched.
+            const issues = (await github.paginate(github.rest.issues.listForRepo,
+              {...repo, labels:tag, state:'all', per_page:100})).filter(i => !i.pull_request);
+            const byNumber = new Map(issues.map(i => [i.number,i]));
+            for (const issue of issues) {
+              if (completed(issue)) {
+                await setStatus(issue, 'done');
+                continue;
+              }
+              if (issue.state !== 'open') continue;
+              const old = names(issue);
+              const depOnly = old.includes(depTag);
+              const eligible = old.includes(prefix+'todo') || old.includes(prefix+'done') || depOnly ||
+                !old.some(n => n.startsWith(prefix));
+              if (!eligible) continue;
+              const section = (issue.body || '').match(/^## Dependencies\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m);
+              const deps = [...(section?.[1] || '').matchAll(/^-\s+#(\d+)\b/gm)].map(m => Number(m[1]));
+              const pending = deps.some(n => !completed(byNumber.get(n)));
+              await setStatus(issue, pending ? 'blocked' : 'todo', pending);
+            }

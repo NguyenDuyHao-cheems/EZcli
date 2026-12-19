@@ -12,14 +12,14 @@ config before relying on anything here.
 
 ## Commands
 
-Install (CI uses `--locked`; use the same locally):
+Install (use the lockfile locally):
 
 ```bash
 uv sync --locked --group dev
 ```
 
 If you change dependencies, regenerate the lockfile with `uv lock` (or `uv add`),
-or CI's `uv sync --locked` will fail.
+or `uv sync --locked` will fail.
 
 Run the app (launches the Textual TUI):
 
@@ -27,7 +27,7 @@ Run the app (launches the Textual TUI):
 uv run ezcli
 ```
 
-Full verification — run in this order, matching `.github/workflows/ci.yml`:
+Full verification — run manually in this order (no code CI per implementation plan):
 
 ```bash
 uv run ruff check .
@@ -70,15 +70,14 @@ Safety is checked twice: once at generation (application) and again at execution
   Re-stage (`git add -u`) and commit again. Install once with
   `uv run pre-commit install`.
 - `mypy` is `strict = true` over `src` and `tests`.
-- Coverage has `fail_under = 0`; a low coverage number does not fail CI.
+- Coverage has `fail_under = 0`; a low coverage number does not fail the check.
 - Build artifacts `dist/` and `site/` are gitignored.
 
 ## Conventions
 
 - Branch names and commit subjects: `<type>/<short-description>` and
   `<type>: <short description>`. Types: `docs`, `chore`, `feat`, `test`, `fix`, `ci`, `refactor`.
-- PR target: the PR template requires opening against **`dev`** (not `main`);
-  `CONTRIBUTING.md` describes `main` as primary — confirm the base before opening.
+- PR target: **`dev`** (default integration branch); `main` is for release.
 
 ## TUI
 
@@ -98,3 +97,13 @@ Safety is checked twice: once at generation (application) and again at execution
 - bug/ for bugs that have in repos.
 - plan/ for phase and task for each member in team. Matrix_check is to check if the codebase satisfy the requirement in PA/
 - PA/ for the knowledge, requirement, design, and testing for this project
+
+## GitHub task management (mandatory for agents and members)
+
+- Live task owner, status, dependencies and progress belong in [GitHub Issues](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task); the plan and PA matrix remain specifications/evidence, not duplicate status boards.
+- Read the linked Issue and dependency Issues before editing. Do not claim a task, bypass a dependency or close somebody else's work without authorization. If access is missing, report it.
+- Once authorized to work on a task, set `status:in-progress`, then post a short start comment with the branch and intended tests. Use `python scripts/taskboard.py status <issue> in-progress` or equivalent GitHub MCP / CLI. Update the Issue after meaningful milestones (done, next, blockers, test evidence); do not publish secrets or raw local prompts/logs.
+- Use exactly one `status:*` label. `status:blocked` requires a comment describing why, the dependency or decision needed, and the next action. No claims of progress based on merely opening a file.
+- Open a focused PR against `dev`; use `Closes #<issue>` only when the task is actually fulfilled. Draft = in-progress; ready for review = in-review. Partial PRs use `Refs #<issue>`, not Closes. Record test results and PA matrix in the PR.
+- Done means integrated deliverable with evidence; leave acceptance tests NOT RUN when not performed. Review and merge are human decisions; don't close before integration. A merged PR with a closing keyword closes the Issue; if unavailable, authorized maintainer verifies and closes as completed.
+- Read [task workflow](docs/plan/task_workflow.md) for commands, dashboard and dependency refresh. Labels are the live source; Project fields are optional synchronized views.

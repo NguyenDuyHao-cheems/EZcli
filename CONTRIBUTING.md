@@ -16,7 +16,7 @@ create a branch → make a small change → commit → push → open a pull requ
 
 ## Branches
 
-Do not commit directly to `main`.
+Do not commit directly to `dev` or `main`.
 Create a separate branch for each meaningful change.
 Recommended branch name format:
 
@@ -148,7 +148,7 @@ When opening a pull request, try to make the reviewer’s job easy:
 
 ## Merging pull requests
 
-The `main` branch is the primary integration branch.
+The `dev` branch is the primary integration branch. `main` is reserved for release.
 
 Before merging a pull request:
 
@@ -165,9 +165,9 @@ Create a merge commit
 
 Merge commits preserve the commits from the branch and make the pull request boundary visible in the project history.
 
-After a pull request is merged, delete the remote branch if it is no longer needed. Delete the corresponding local branch after updating `main`.
+After a pull request is merged, delete the remote branch if it is no longer needed. Delete the corresponding local branch after updating `dev` (or `main` for a release).
 
-When relevant documentation files change, the separate `Documentation` workflow builds and deploys the documentation site after changes are pushed to `main`. This workflow does not replace the `Quality checks` workflow.
+Quality and documentation checks are run manually according to the implementation plan. Task metadata automation is not CI.
 
 ## Documentation terminology
 
@@ -254,7 +254,7 @@ For documentation-only changes, code checks may not always be necessary.
 
 However, review the rendered Markdown on GitHub after opening the pull request.
 
-The goal is to catch simple issues locally before CI runs on GitHub.
+The goal is to catch simple issues locally before review and merge.
 
 ## Project philosophy
 
@@ -271,3 +271,8 @@ That means:
 - realistic development practices.
 
 Advanced tools should be introduced only when the basic workflow is already clear.
+
+
+## Task tracking
+
+For implementation, use the default `dev` branch as PR base; `main` is for release. Read [the GitHub task workflow](docs/plan/task_workflow.md) and use the assigned Issue for live progress. All quality gates remain manual per the implementation plan.

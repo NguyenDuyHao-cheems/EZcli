@@ -22,44 +22,46 @@ Mỗi task phải có PR vào dev, test phù hợp và cập nhật [matrix_chec
 
 ## 2. Task từng thành viên
 
+> GitHub Issues là nguồn trạng thái/assignee/progress trực tiếp từ 19/12/2026. Bảng dưới giữ nguyên phạm vi, deadline, DoD và dependency của plan, không cập nhật checkbox trạng thái ở hai nơi. Xem [Task workflow](task_workflow.md) và [Issues](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task).
+
 ### Hào
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| HAO-01 | 14/12 | PA01–04, audit | PA baseline, domain models, interfaces | Agent đối chiếu schema và contract với PA trong repo; miễn review toàn nhóm cho HAO-01 và HAO-03 | Ghi baseline và contract trước khi triển khai HAO-03 |  |
-| HAO-03 | 18/12 | Domain, context, execution | Context snapshot, ExecutionResult | Đủ trường PA03; đo duration; test timeout và confirmation | Mở rộng context và execution | HAO-01 |
-| HAO-04 | 21/12 | Storage, safety, execution | CommandService thống nhất | Một pipeline; không chạy khi blocked hoặc chưa xác nhận; lưu đúng một lần; giữ explanation | Điều phối core và loại bỏ ghi trùng | HAO-03, HA-03, HANH-02 |
-| HAO-05 | 26/12 | PR, matrix, test results | Release candidate, README, demo | TC01–10 có bằng chứng hoặc blocker rõ; kiểm tra thủ công đạt; benchmark NFR01 | Review tích hợp, nghiệm thu và release | HAO-04, HA-05, HANH-05, DUONG-05 |
+| [HAO-01](https://github.com/NguyenDuyHao-cheems/EZcli/issues/23) | 14/12 | PA01–04, audit | PA baseline, domain models, interfaces | Agent đối chiếu schema và contract với PA trong repo; miễn review toàn nhóm cho HAO-01 và HAO-03 | Ghi baseline và contract trước khi triển khai HAO-03 |  |
+| [HAO-03](https://github.com/NguyenDuyHao-cheems/EZcli/issues/24) | 18/12 | Domain, context, execution | Context snapshot, ExecutionResult | Đủ trường PA03; đo duration; test timeout và confirmation | Mở rộng context và execution | HAO-01 |
+| [HAO-04](https://github.com/NguyenDuyHao-cheems/EZcli/issues/33) | 21/12 | Storage, safety, execution | CommandService thống nhất | Một pipeline; không chạy khi blocked hoặc chưa xác nhận; lưu đúng một lần; giữ explanation | Điều phối core và loại bỏ ghi trùng | HAO-03, HA-03, HANH-02 |
+| [HAO-05](https://github.com/NguyenDuyHao-cheems/EZcli/issues/41) | 26/12 | PR, matrix, test results | Release candidate, README, demo | TC01–10 có bằng chứng hoặc blocker rõ; kiểm tra thủ công đạt; benchmark NFR01 | Review tích hợp, nghiệm thu và release | HAO-04, HA-05, HANH-05, DUONG-05 |
 
 ### Hà
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| HA-01 | 14/12 | PA03, HAO-01 | Storage contract, fixtures | Thống nhất đường dẫn, schema, lỗi và migration với nhóm | Thiết kế JSON storage | HAO-01 |
-| HA-02 | 17/12 | Storage contract | JSON helper, config store | Atomic write; giữ file lỗi; test malformed JSON và I/O | Xây dựng storage dùng chung và config | HA-01 |
-| HA-03 | 19/12 | History model, JSON helper | HistoryStore | Đủ schema TC08; FIFO 1000; timestamp nhất quán; test append/migration | Hoàn thiện history repository | HA-02 |
-| HA-04 | 21/12 | HistoryStore | History service/search API | Mới nhất trước; fuzzy search, chi tiết, nạp lại; test rỗng và no match | Hoàn thiện UC02 backend | HA-03 |
-| HA-05 | 24/12 | History UI, fixtures | TC05/06/08 evidence | Kiểm tra một nguồn dữ liệu, schema, tìm kiếm; cập nhật matrix | Kiểm thử tích hợp history | HA-04, DUONG-03, HAO-04 |
+| [HA-01](https://github.com/NguyenDuyHao-cheems/EZcli/issues/25) | 14/12 | PA03, HAO-01 | Storage contract, fixtures | Thống nhất đường dẫn, schema, lỗi và migration với nhóm | Thiết kế JSON storage | HAO-01 |
+| [HA-02](https://github.com/NguyenDuyHao-cheems/EZcli/issues/28) | 17/12 | Storage contract | JSON helper, config store | Atomic write; giữ file lỗi; test malformed JSON và I/O | Xây dựng storage dùng chung và config | HA-01 |
+| [HA-03](https://github.com/NguyenDuyHao-cheems/EZcli/issues/30) | 19/12 | History model, JSON helper | HistoryStore | Đủ schema TC08; FIFO 1000; timestamp nhất quán; test append/migration | Hoàn thiện history repository | HA-02 |
+| [HA-04](https://github.com/NguyenDuyHao-cheems/EZcli/issues/34) | 21/12 | HistoryStore | History service/search API | Mới nhất trước; fuzzy search, chi tiết, nạp lại; test rỗng và no match | Hoàn thiện UC02 backend | HA-03 |
+| [HA-05](https://github.com/NguyenDuyHao-cheems/EZcli/issues/38) | 24/12 | History UI, fixtures | TC05/06/08 evidence | Kiểm tra một nguồn dữ liệu, schema, tìm kiếm; cập nhật matrix | Kiểm thử tích hợp history | HA-04, DUONG-03, HAO-04 |
 
 ### Hạnh
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| HANH-01 | 14/12 | PA02–03, safety code | Rule catalog, alias contract | Rule IDs và phân loại có fixture; contract thống nhất | Thiết kế safety và alias | HAO-01 |
-| HANH-02 | 19/12 | Rule catalog, storage helper | SafetyRule store, checker | SAFE/WARNING/BLOCKED; matched_rules; kiểm tra lại trước execution; test ví dụ PA | Hoàn thiện safety checker | HANH-01, HA-02 |
-| HANH-03 | 19/12 | Alias contract, storage helper | AliasStore | CRUD, validation BR05; file lỗi được bảo toàn; test duplicate | Triển khai alias persistence | HANH-01, HA-02 |
-| HANH-04 | 21/12 | AliasStore | AliasService | Ghi đè chỉ khi xác nhận; không ghi khi hủy; test đầy đủ | Hoàn thiện UC03 backend | HANH-03 |
-| HANH-05 | 24/12 | Safety, alias UI | TC03/07/09 evidence | Test bằng mock/fixture an toàn; xác minh không chạy blocked; cập nhật matrix | Kiểm thử safety và alias | HANH-02, HANH-04, DUONG-04 |
+| [HANH-01](https://github.com/NguyenDuyHao-cheems/EZcli/issues/26) | 14/12 | PA02–03, safety code | Rule catalog, alias contract | Rule IDs và phân loại có fixture; contract thống nhất | Thiết kế safety và alias | HAO-01 |
+| [HANH-02](https://github.com/NguyenDuyHao-cheems/EZcli/issues/31) | 19/12 | Rule catalog, storage helper | SafetyRule store, checker | SAFE/WARNING/BLOCKED; matched_rules; kiểm tra lại trước execution; test ví dụ PA | Hoàn thiện safety checker | HANH-01, HA-02 |
+| [HANH-03](https://github.com/NguyenDuyHao-cheems/EZcli/issues/32) | 19/12 | Alias contract, storage helper | AliasStore | CRUD, validation BR05; file lỗi được bảo toàn; test duplicate | Triển khai alias persistence | HANH-01, HA-02 |
+| [HANH-04](https://github.com/NguyenDuyHao-cheems/EZcli/issues/35) | 21/12 | AliasStore | AliasService | Ghi đè chỉ khi xác nhận; không ghi khi hủy; test đầy đủ | Hoàn thiện UC03 backend | HANH-03 |
+| [HANH-05](https://github.com/NguyenDuyHao-cheems/EZcli/issues/39) | 24/12 | Safety, alias UI | TC03/07/09 evidence | Test bằng mock/fixture an toàn; xác minh không chạy blocked; cập nhật matrix | Kiểm thử safety và alias | HANH-02, HANH-04, DUONG-04 |
 
 ### Dương
 
 | ID task | Deadline | Input | Output | DoD | Mô tả task | Phụ thuộc |
 |---|---|---|---|---|---|---|
-| DUONG-01 | 14/12 | PA02–04, TUI | [UI flow và contract](ui_contract.md) | Keyboard-first; thống nhất màn hình và trạng thái với nhóm | Thiết kế UI theo use case | HAO-01 |
-| DUONG-02 | 19/12 | UI flow, mock service | Core TUI | Sửa q; nhãn và lý do safety; confirmation; reset state; lỗi Ollama tiếng Việt; worker execution | Hoàn thiện UC01 UI bằng mock | DUONG-01 |
-| DUONG-03 | 22/12 | History API | History UI | Danh sách, fuzzy search, chi tiết, nạp lại; test keyboard và empty state | Tích hợp UC02 | HA-04, DUONG-02 |
-| DUONG-04 | 23/12 | Alias API | Alias UI | CRUD, xác nhận ghi đè, hiển thị lỗi; test keyboard | Tích hợp UC03 | HANH-04, DUONG-02 |
-| DUONG-05 | 25/12 | Core service, UI, PA04 | TC01/02/04/10 evidence, demo | Test xác nhận/hủy, retry, whitespace; không ghi khi hủy; regression UI; cập nhật matrix | Kiểm thử end-to-end và demo | HAO-04, DUONG-03, DUONG-04 |
+| [DUONG-01](https://github.com/NguyenDuyHao-cheems/EZcli/issues/27) | 14/12 | PA02–04, TUI | [UI flow và contract](ui_contract.md) | Keyboard-first; thống nhất màn hình và trạng thái với nhóm | Thiết kế UI theo use case | HAO-01 |
+| [DUONG-02](https://github.com/NguyenDuyHao-cheems/EZcli/issues/29) | 19/12 | UI flow, mock service | Core TUI | Sửa q; nhãn và lý do safety; confirmation; reset state; lỗi Ollama tiếng Việt; worker execution | Hoàn thiện UC01 UI bằng mock | DUONG-01 |
+| [DUONG-03](https://github.com/NguyenDuyHao-cheems/EZcli/issues/36) | 22/12 | History API | History UI | Danh sách, fuzzy search, chi tiết, nạp lại; test keyboard và empty state | Tích hợp UC02 | HA-04, DUONG-02 |
+| [DUONG-04](https://github.com/NguyenDuyHao-cheems/EZcli/issues/37) | 23/12 | Alias API | Alias UI | CRUD, xác nhận ghi đè, hiển thị lỗi; test keyboard | Tích hợp UC03 | HANH-04, DUONG-02 |
+| [DUONG-05](https://github.com/NguyenDuyHao-cheems/EZcli/issues/40) | 25/12 | Core service, UI, PA04 | TC01/02/04/10 evidence, demo | Test xác nhận/hủy, retry, whitespace; không ghi khi hủy; regression UI; cập nhật matrix | Kiểm thử end-to-end và demo | HAO-04, DUONG-03, DUONG-04 |
 
 ## 3. Baseline và contract HAO-01
 
