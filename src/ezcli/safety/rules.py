@@ -1,4 +1,4 @@
-"""Default safety rule catalog and PA03 schema validator."""
+"""Default safety rule catalog, serialization, and PA03 validation."""
 
 from __future__ import annotations
 
@@ -28,8 +28,10 @@ SAFETY_RULE_KEYS: Final = (
     "is_enabled",
     "created_at",
 )
-_RULE_NAME_PATTERN: Final = re.compile(r"^[a-z0-9_]{1,100}$")
-_VALID_LEVELS: Final = frozenset({SafetyLevel.BLOCKED.value, SafetyLevel.WARNING.value})
+RULE_NAME_PATTERN: Final = re.compile(r"^[a-z0-9_]{1,100}$")
+_ALLOWED_RULE_LEVELS: Final = frozenset(
+    {SafetyLevel.BLOCKED.value, SafetyLevel.WARNING.value}
+)
 _DEFAULT_CREATED_AT: Final = datetime.fromisoformat("2026-11-20T08:00:00+07:00")
 
 DEFAULT_SAFETY_RULES: Final[tuple[SafetyRule, ...]] = (
@@ -37,10 +39,8 @@ DEFAULT_SAFETY_RULES: Final[tuple[SafetyRule, ...]] = (
         rule_id="1a2b3c4d-1001-4a00-8b00-000000000001",
         rule_name="block_rm_rf",
         pattern=(
-            r"\brm(?=\s)"
-            r"(?=[^;&|\n]*\s(?:-[a-z]*r[a-z]*|--recursive)(?=\s|$|[;&|]))"
-            r"(?=[^;&|\n]*\s(?:-[a-z]*f[a-z]*|--force)(?=\s|$|[;&|]))"
-            r"[^;&|\n]+"
+            r"\brm(?=\s)(?=[^;&|\n]*\s(?:-[a-z]*r[a-z]*|--recursive)(?=\s|$|[;&|]))"
+            r"(?=[^;&|\n]*\s(?:-[a-z]*f[a-z]*|--force)(?=\s|$|[;&|]))[^;&|\n]+"
         ),
         level=SafetyLevel.BLOCKED,
         description=(
@@ -64,8 +64,8 @@ DEFAULT_SAFETY_RULES: Final[tuple[SafetyRule, ...]] = (
         rule_id="1a2b3c4d-1003-4a00-8b00-000000000003",
         rule_name="block_device_overwrite",
         pattern=(
-            r"\bdd\s+[^;\n]*\bof=/dev/"
-            r"|>\s*/dev/(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|hd[a-z]\d*|vd[a-z]\d*)\b"
+            r"\bdd\s+[^;\n]*\bof=/dev/|>\s*/dev/"
+            r"(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|hd[a-z]\d*|vd[a-z]\d*)\b"
         ),
         level=SafetyLevel.BLOCKED,
         description=(
@@ -153,10 +153,10 @@ DEFAULT_BLOCKED_RULE_IDS: Final[frozenset[str]] = frozenset(
 )
 
 
-def safety_rule_to_dict(rule: SafetyRule) -> dict[str, JsonValue]:
-    """Serialize a SafetyRule to its PA03 JSON object."""
+def rule_to_dict(rule: SafetyRule) -> dict[str, JsonValue]:
+    """Serialize a SafetyRule to a JSON-compatible dictionary."""
     if rule.created_at.tzinfo is None:
-        raise ValueError("SafetyRule.created_at must be timezone-aware")
+        raise ValueError("SafetyRule.created_at must include a timezone offset.")
     return {
         "rule_id": rule.rule_id,
         "rule_name": rule.rule_name,
@@ -168,8 +168,8 @@ def safety_rule_to_dict(rule: SafetyRule) -> dict[str, JsonValue]:
     }
 
 
-def safety_rule_from_dict(data: Mapping[str, object]) -> SafetyRule:
-    """Build a SafetyRule from a dict that already passed validation."""
+def rule_from_dict(data: Mapping[str, object]) -> SafetyRule:
+    """Deserialize a SafetyRule dict that has already passed validation."""
     return SafetyRule(
         rule_id=str(data["rule_id"]),
         rule_name=str(data["rule_name"]),
@@ -181,26 +181,27 @@ def safety_rule_from_dict(data: Mapping[str, object]) -> SafetyRule:
     )
 
 
-def default_safety_rules_list() -> list[JsonValue]:
-    """Return first-run default rules serialized as a JSON array."""
-    return [safety_rule_to_dict(rule) for rule in DEFAULT_SAFETY_RULES]
+def default_safety_rules_data() -> list[JsonValue]:
+    """Return the first-run JSON payload for safety_rules.json."""
+    return [rule_to_dict(rule) for rule in DEFAULT_SAFETY_RULES]
 
 
 def validate_safety_rules(data: JsonValue) -> None:
-    """Validate a safety_rules.json payload against the PA03/HANH-01 schema."""
-    items = require_array(data, SAFETY_RULES_FILENAME)
+    """Validate safety_rules.json against the PA03 schema and BR-02."""
+    items = require_array(data, "safety_rules")
     seen_ids: set[str] = set()
     seen_names: set[str] = set()
 
     for index, item in enumerate(items):
-        where = f"{SAFETY_RULES_FILENAME}[{index}]"
+        where = f"safety_rules[{index}]"
         if not isinstance(item, dict):
-            violation(f"{where}: must be an object")
+            violation(f"{where}: entry must be an object", StorageErrorCode.SHAPE)
         require_keys(item, SAFETY_RULE_KEYS, where)
 
         rule_id = item["rule_id"]
-        if not is_uuid4(rule_id) or not isinstance(rule_id, str):
-            violation(f"{where}.rule_id: must be a canonical lowercase UUID v4")
+        if not is_uuid4(rule_id):
+            violation(f"{where}.rule_id: must be canonical lowercase UUID v4")
+        assert isinstance(rule_id, str)
         if rule_id in seen_ids:
             violation(
                 f"{where}.rule_id: duplicate rule_id {rule_id!r}",
@@ -209,10 +210,8 @@ def validate_safety_rules(data: JsonValue) -> None:
         seen_ids.add(rule_id)
 
         rule_name = item["rule_name"]
-        if not isinstance(rule_name, str) or not _RULE_NAME_PATTERN.fullmatch(
-            rule_name
-        ):
-            violation(f"{where}.rule_name: must match ^[a-z0-9_]{{1,100}}$")
+        if not isinstance(rule_name, str) or not RULE_NAME_PATTERN.fullmatch(rule_name):
+            violation(f"{where}.rule_name: must match {RULE_NAME_PATTERN.pattern!r}")
         if rule_name in seen_names:
             violation(
                 f"{where}.rule_name: duplicate rule_name {rule_name!r}",
@@ -221,15 +220,15 @@ def validate_safety_rules(data: JsonValue) -> None:
         seen_names.add(rule_name)
 
         pattern = item["pattern"]
-        if not isinstance(pattern, str) or not pattern:
-            violation(f"{where}.pattern: must be a non-empty regex string")
+        if not isinstance(pattern, str) or not pattern.strip():
+            violation(f"{where}.pattern: must be a non-empty string")
         try:
             re.compile(pattern, flags=re.IGNORECASE)
-        except re.error as ex:
-            violation(f"{where}.pattern: invalid regex: {ex}")
+        except re.error as exc:
+            violation(f"{where}.pattern: invalid regex: {exc}")
 
         level = item["level"]
-        if not isinstance(level, str) or level not in _VALID_LEVELS:
+        if not isinstance(level, str) or level not in _ALLOWED_RULE_LEVELS:
             violation(f"{where}.level: must be 'blocked' or 'warning'")
 
         description = item["description"]
@@ -239,12 +238,10 @@ def validate_safety_rules(data: JsonValue) -> None:
         is_enabled = item["is_enabled"]
         if not isinstance(is_enabled, bool):
             violation(f"{where}.is_enabled: must be a boolean")
-        if rule_id in DEFAULT_BLOCKED_RULE_IDS and (
-            level != SafetyLevel.BLOCKED.value or not is_enabled
-        ):
+        if rule_id in DEFAULT_BLOCKED_RULE_IDS and is_enabled is not True:
             violation(
-                f"{where}: default blocked rule {rule_name!r} "
-                "must stay blocked and enabled"
+                f"{where}.is_enabled: default blocked rule {rule_name!r} "
+                "cannot be disabled"
             )
 
         parse_timestamp(item["created_at"], f"{where}.created_at")

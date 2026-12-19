@@ -1,0 +1,163 @@
+"""Unit tests for SafetyRuleStore and PA03 safety rule validation."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ezcli.domain.models import SafetyLevel, SafetyRule
+from ezcli.safety import DEFAULT_SAFETY_RULES, SafetyRuleStore
+from ezcli.safety.rules import rule_to_dict
+from ezcli.storage import (
+    StorageErrorCode,
+    StorageReadError,
+    StorageValidationError,
+    StorageWriteError,
+)
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+
+
+def _load_default_fixture() -> list[dict[str, Any]]:
+    data: Any = json.loads(
+        (FIXTURES_DIR / "safety_rules_default.json").read_text(encoding="utf-8")
+    )
+    assert isinstance(data, list)
+    return data
+
+
+def test_default_rules_match_hanh_01_fixture() -> None:
+    expected = _load_default_fixture()
+    actual = [rule_to_dict(rule) for rule in DEFAULT_SAFETY_RULES]
+    assert actual == expected
+
+
+def test_store_initializes_defaults_when_missing(tmp_path: Path) -> None:
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path=path)
+
+    loaded = store.ensure_defaults()
+
+    assert path.exists()
+    assert loaded == list(DEFAULT_SAFETY_RULES)
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk == _load_default_fixture()
+
+
+def test_store_load_returns_defaults_without_creating_missing_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path=path)
+
+    loaded = store.load()
+
+    assert not path.exists()
+    assert loaded == list(DEFAULT_SAFETY_RULES)
+
+
+def test_store_round_trip_save_and_load(tmp_path: Path) -> None:
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path=path)
+    custom = SafetyRule(
+        rule_id="3c4d5e6f-3001-4a00-8b00-000000000001",
+        rule_name="warn_custom_curl",
+        pattern=r"\bcurl\b",
+        level=SafetyLevel.WARNING,
+        description="Cảnh báo gọi curl.",
+        is_enabled=True,
+        created_at=datetime.fromisoformat("2026-12-20T00:00:00+07:00"),
+    )
+
+    store.save([*DEFAULT_SAFETY_RULES, custom])
+    loaded = store.load()
+
+    assert len(loaded) == len(DEFAULT_SAFETY_RULES) + 1
+    assert loaded[-1] == custom
+
+
+def test_store_preserves_malformed_json_and_blocks_overwrite(tmp_path: Path) -> None:
+    path = tmp_path / "safety_rules.json"
+    raw = '[{"rule_id": "broken"'
+    path.write_text(raw, encoding="utf-8")
+    store = SafetyRuleStore(path=path)
+
+    with pytest.raises(StorageReadError) as exc_info:
+        store.load()
+
+    assert exc_info.value.code is StorageErrorCode.JSON_MALFORMED
+    assert path.read_text(encoding="utf-8") == raw
+
+    with pytest.raises(StorageWriteError) as write_exc:
+        store.save(DEFAULT_SAFETY_RULES)
+
+    assert write_exc.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_text(encoding="utf-8") == raw
+
+
+def test_store_rejects_disabling_default_blocked_rule(tmp_path: Path) -> None:
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path=path)
+    store.ensure_defaults()
+    original = path.read_text(encoding="utf-8")
+
+    tampered = [
+        replace(DEFAULT_SAFETY_RULES[0], is_enabled=False),
+        *DEFAULT_SAFETY_RULES[1:],
+    ]
+
+    with pytest.raises(StorageValidationError) as exc_info:
+        store.save(tampered)
+
+    assert exc_info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    ("mutator", "expected_code"),
+    [
+        (lambda rules: rules[0].pop("description"), StorageErrorCode.SCHEMA_INVALID),
+        (
+            lambda rules: rules[1].update({"rule_id": rules[0]["rule_id"]}),
+            StorageErrorCode.DUPLICATE_PK,
+        ),
+        (
+            lambda rules: rules[1].update({"rule_name": rules[0]["rule_name"]}),
+            StorageErrorCode.UNIQUE_VIOLATION,
+        ),
+        (
+            lambda rules: rules[0].update({"pattern": "[unclosed"}),
+            StorageErrorCode.SCHEMA_INVALID,
+        ),
+        (
+            lambda rules: rules[0].update({"level": "safe"}),
+            StorageErrorCode.SCHEMA_INVALID,
+        ),
+        (
+            lambda rules: rules[0].update({"created_at": "2026-11-20T08:00:00"}),
+            StorageErrorCode.SCHEMA_INVALID,
+        ),
+    ],
+)
+def test_store_rejects_invalid_rule_schema(
+    tmp_path: Path,
+    mutator: Any,
+    expected_code: StorageErrorCode,
+) -> None:
+    path = tmp_path / "safety_rules.json"
+    payload = _load_default_fixture()
+    mutator(payload)
+    raw = json.dumps(payload, ensure_ascii=False)
+    path.write_text(raw, encoding="utf-8")
+    store = SafetyRuleStore(path=path)
+
+    with pytest.raises(StorageValidationError) as exc_info:
+        store.load()
+
+    assert exc_info.value.code is expected_code
+    assert path.read_text(encoding="utf-8") == raw

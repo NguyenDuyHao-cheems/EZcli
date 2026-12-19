@@ -41,7 +41,7 @@ class GeneratedCommand:
 
 @dataclass(frozen=True)
 class SafetyRule:
-    """A regex safety rule persisted in safety_rules.json (PA03)."""
+    """A rule loaded from safety_rules.json (PA03 SafetyRule)."""
 
     rule_id: str
     rule_name: str
@@ -54,7 +54,7 @@ class SafetyRule:
 
 @dataclass(frozen=True)
 class RuleMatch:
-    """A safety rule match recorded during command evaluation."""
+    """A safety rule matched while evaluating a command."""
 
     rule_id: str
     rule_name: str
