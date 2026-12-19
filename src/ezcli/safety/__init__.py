@@ -7,6 +7,15 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from ezcli.domain.models import RuleMatch, SafetyLevel, SafetyResult, SafetyRule
+from ezcli.safety.aliases import (
+    ALIASES_FILENAME,
+    RESERVED_LINUX_COMMANDS,
+    AliasError,
+    AliasStore,
+    AliasValidationError,
+    validate_alias_name,
+    validate_aliases,
+)
 from ezcli.safety.rules import (
     DEFAULT_BLOCKED_RULE_IDS,
     DEFAULT_SAFETY_RULES,
@@ -19,8 +28,15 @@ __all__ = [
     "DEFAULT_BLOCKED_RULE_IDS",
     "DEFAULT_SAFETY_RULES",
     "SAFETY_RULES_FILENAME",
+    "ALIASES_FILENAME",
+    "RESERVED_LINUX_COMMANDS",
+    "AliasError",
+    "AliasStore",
+    "AliasValidationError",
     "SafetyRuleStore",
     "check_command",
+    "validate_alias_name",
+    "validate_aliases",
     "validate_safety_rules",
 ]
 
