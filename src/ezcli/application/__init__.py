@@ -1,20 +1,22 @@
 """Application service coordinating EZcli command generation."""
 
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
 
 from ezcli.context import get_environment_context
 from ezcli.domain.models import (
     EnvironmentContext,
-    ExecutionStatus,
+    ExecutionResult,
     GeneratedCommand,
-    HistoryEntry,
     SafetyResult,
 )
-from ezcli.history import HistoryStore
 from ezcli.llm import LLMClient, OllamaClient
 from ezcli.safety import check_command
+from ezcli.storage import (
+    HistoryEntryView,
+    HistoryRecord,
+    HistoryRecorder,
+    create_history_recorder,
+)
 
 
 @dataclass(frozen=True)
@@ -32,12 +34,11 @@ class CommandService:
     def __init__(
         self,
         llm_client: LLMClient | None = None,
-        history_store: HistoryStore | None = None,
+        history_recorder: HistoryRecorder | None = None,
     ) -> None:
         self._llm_client = llm_client or OllamaClient()
-        self._history_store = history_store or HistoryStore(
-            Path.home() / ".local" / "share" / "ezcli" / "history.json"
-        )
+        self._history_recorder = history_recorder or create_history_recorder()
+        self.history_view = HistoryEntryView(self._history_recorder.history)
 
     def prepare_command(self, prompt: str) -> PreparedCommand:
         """Generate a command and assess its safety without executing it."""
@@ -70,16 +71,20 @@ class CommandService:
     def record_outcome(
         self,
         prepared: PreparedCommand,
-        status: ExecutionStatus,
-        exit_code: int | None = None,
-    ) -> None:
-        """Persist the outcome of a command operation."""
-        entry = HistoryEntry(
+        result: ExecutionResult,
+    ) -> HistoryRecord | None:
+        """Persist one PA03 history record for a finished request.
+
+        The record is built from the snapshot captured when the command was
+        prepared and from the execution result, and is appended exactly once; a
+        second call for the same request writes nothing and returns ``None``.
+        """
+        if prepared.context is None:
+            raise ValueError("prepared command has no environment context snapshot")
+        return self._history_recorder.record(
             prompt=prepared.generated.prompt,
             command=prepared.generated.command,
-            timestamp=datetime.now().astimezone(),
-            safety=prepared.safety.level,
-            status=status,
-            exit_code=exit_code,
+            explanation=prepared.generated.explanation or None,
+            context=prepared.context,
+            result=result,
         )
-        self._history_store.save(entry)
