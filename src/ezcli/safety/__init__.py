@@ -83,7 +83,7 @@ def check_command(
         active_rules = rules
     else:
         rule_store = store if store is not None else SafetyRuleStore()
-        active_rules = rule_store.load()
+        active_rules = rule_store.ensure_defaults()
 
     evaluated_at = now if now is not None else datetime.now().astimezone()
 

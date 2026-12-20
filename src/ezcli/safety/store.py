@@ -14,6 +14,8 @@ from ezcli.safety.rules import (
     rule_to_dict,
     validate_safety_rules,
 )
+from ezcli.storage.errors import StorageErrorCode, StorageValidationError
+from ezcli.storage.history_store import HISTORY_FILENAME, HistoryStore
 from ezcli.storage.json_store import JsonStore, JsonValue
 from ezcli.storage.paths import storage_path
 
@@ -25,9 +27,16 @@ class SafetyRuleStore:
         self,
         path: Path | None = None,
         json_store: JsonStore | None = None,
+        *,
+        history_path: Path | None = None,
     ) -> None:
         self.path = (
             Path(path) if path is not None else storage_path(SAFETY_RULES_FILENAME)
+        )
+        self._history_path = (
+            Path(history_path)
+            if history_path is not None
+            else storage_path(HISTORY_FILENAME)
         )
         self._json_store = json_store if json_store is not None else JsonStore()
 
@@ -61,9 +70,28 @@ class SafetyRuleStore:
 
     def save(self, rules: Sequence[SafetyRule]) -> None:
         """Validate and atomically write safety rules to disk."""
+        referenced_ids = self._history_rule_ids()
+        provided_ids = {rule.rule_id for rule in rules}
+        missing_ids = referenced_ids - provided_ids
+        if missing_ids:
+            raise StorageValidationError(
+                StorageErrorCode.FK_MISSING,
+                self.path,
+                "cannot remove safety rules referenced by history: "
+                + ", ".join(sorted(missing_ids)),
+            )
+
         payload: list[JsonValue] = [rule_to_dict(rule) for rule in rules]
         self._json_store.write(
             self.path,
             payload,
             validate=validate_safety_rules,
         )
+
+    def _history_rule_ids(self) -> set[str]:
+        if not self._history_path.exists():
+            return set()
+        history = HistoryStore(self._json_store, self._history_path)
+        return {
+            match.rule_id for record in history.load() for match in record.matched_rules
+        }

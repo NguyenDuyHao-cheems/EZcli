@@ -32,6 +32,18 @@ def test_safe_command() -> None:
     assert result.matched_rules == ()
 
 
+def test_first_check_persists_default_rules(tmp_path: Path) -> None:
+    path = tmp_path / "safety_rules.json"
+
+    result = check_command("ls -la", store=SafetyRuleStore(path=path))
+
+    assert result.level == SafetyLevel.SAFE
+    assert path.exists()
+    assert json.loads(path.read_text(encoding="utf-8")) == json.loads(
+        (FIXTURES_DIR / "safety_rules_default.json").read_text(encoding="utf-8")
+    )
+
+
 def test_empty_command_is_blocked() -> None:
     result = check_command("   ")
 

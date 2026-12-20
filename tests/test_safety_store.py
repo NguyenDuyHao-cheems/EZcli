@@ -23,12 +23,27 @@ from ezcli.storage import (
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("EZCLI_DATA_DIR", str(tmp_path / "data"))
+
+
 def _load_default_fixture() -> list[dict[str, Any]]:
     data: Any = json.loads(
         (FIXTURES_DIR / "safety_rules_default.json").read_text(encoding="utf-8")
     )
     assert isinstance(data, list)
     return data
+
+
+def _write_sudo_history(path: Path) -> None:
+    data: Any = json.loads(
+        (FIXTURES_DIR / "storage" / "valid" / "history.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert isinstance(data, list)
+    path.write_text(json.dumps([data[1]]), encoding="utf-8")
 
 
 def test_default_rules_match_hanh_01_fixture() -> None:
@@ -100,6 +115,21 @@ def test_store_preserves_malformed_json_and_blocks_overwrite(tmp_path: Path) -> 
     assert path.read_text(encoding="utf-8") == raw
 
 
+def test_store_blocks_overwrite_of_malformed_json_with_fresh_instance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "safety_rules.json"
+    raw = "{broken json"
+    path.write_text(raw, encoding="utf-8")
+    store = SafetyRuleStore(path=path)
+
+    with pytest.raises(StorageWriteError) as exc_info:
+        store.save(DEFAULT_SAFETY_RULES)
+
+    assert exc_info.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_text(encoding="utf-8") == raw
+
+
 def test_store_rejects_disabling_default_blocked_rule(tmp_path: Path) -> None:
     path = tmp_path / "safety_rules.json"
     store = SafetyRuleStore(path=path)
@@ -144,6 +174,52 @@ def test_store_rejects_removing_or_downgrading_default_blocked_rule(
 
     assert exc_info.value.code is StorageErrorCode.SCHEMA_INVALID
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_store_cannot_remove_a_rule_referenced_by_history(tmp_path: Path) -> None:
+    history_path = tmp_path / "history.json"
+    _write_sudo_history(history_path)
+    store = SafetyRuleStore(
+        path=tmp_path / "safety_rules.json",
+        history_path=history_path,
+    )
+    referenced_rule = next(
+        rule for rule in DEFAULT_SAFETY_RULES if rule.rule_name == "warn_sudo_privilege"
+    )
+    proposed = [
+        rule for rule in DEFAULT_SAFETY_RULES if rule.rule_id != referenced_rule.rule_id
+    ]
+
+    with pytest.raises(StorageValidationError) as exc_info:
+        store.save(proposed)
+
+    assert exc_info.value.code is StorageErrorCode.FK_MISSING
+    assert not store.path.exists()
+
+
+def test_store_can_disable_a_rule_referenced_by_history(tmp_path: Path) -> None:
+    history_path = tmp_path / "history.json"
+    _write_sudo_history(history_path)
+    store = SafetyRuleStore(
+        path=tmp_path / "safety_rules.json",
+        history_path=history_path,
+    )
+    referenced_rule = next(
+        rule for rule in DEFAULT_SAFETY_RULES if rule.rule_name == "warn_sudo_privilege"
+    )
+    proposed = [
+        replace(rule, is_enabled=False)
+        if rule.rule_id == referenced_rule.rule_id
+        else rule
+        for rule in DEFAULT_SAFETY_RULES
+    ]
+
+    store.save(proposed)
+
+    disabled = next(
+        rule for rule in store.load() if rule.rule_id == referenced_rule.rule_id
+    )
+    assert disabled.is_enabled is False
 
 
 @pytest.mark.parametrize(
