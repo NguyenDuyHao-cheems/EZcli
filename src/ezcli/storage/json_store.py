@@ -13,6 +13,7 @@ Contract: storage_contract.md §3-§6.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -62,6 +63,7 @@ class JsonStore:
 
     def __init__(self) -> None:
         self._corrupt: dict[Path, StorageError] = {}
+        self._validated: dict[Path, tuple[bytes, Validator | None]] = {}
 
     # ------------------------------------------------------------------ read
     def load(
@@ -84,7 +86,9 @@ class JsonStore:
 
         data = self._parse(path, raw)
         self._validate(path, data, validate, mark_corrupt=True)
-        self._corrupt.pop(self._key(path), None)
+        key = self._key(path)
+        self._corrupt.pop(key, None)
+        self._validated[key] = (self._fingerprint(raw), validate)
         return data
 
     def _initialise(
@@ -95,7 +99,9 @@ class JsonStore:
     ) -> JsonValue:
         data = default_factory()
         self._validate(path, data, validate, mark_corrupt=False)
-        self._atomic_write(path, self._serialise(path, data))
+        payload = self._serialise(path, data)
+        self._atomic_write(path, payload)
+        self._validated[self._key(path)] = (self._fingerprint(payload), validate)
         return data
 
     def _parse(self, path: Path, raw: bytes) -> JsonValue:
@@ -119,7 +125,10 @@ class JsonStore:
         path = Path(path)
         self._ensure_writable(path)
         self._validate(path, data, validate, mark_corrupt=False)
-        self._atomic_write(path, self._serialise(path, data))
+        self._guard_existing_file(path, validate)
+        payload = self._serialise(path, data)
+        self._atomic_write(path, payload)
+        self._validated[self._key(path)] = (self._fingerprint(payload), validate)
 
     def update(
         self,
@@ -177,6 +186,43 @@ class JsonStore:
                 path,
                 f"file was reported corrupt ({earlier.code}); repair or move it first",
             )
+
+    def _guard_existing_file(self, path: Path, validate: Validator | None) -> None:
+        """Refuse to replace an existing file unless its contents are valid."""
+        key = self._key(path)
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            self._validated.pop(key, None)
+            return
+        except OSError as ex:
+            raise StorageWriteError(
+                _os_error_code(ex),
+                path,
+                f"cannot verify existing file before write: {ex}",
+            ) from ex
+
+        try:
+            existing = self._parse(path, raw)
+            cached = self._validated.get(key)
+            if (
+                cached is None
+                or cached[0] != self._fingerprint(raw)
+                or cached[1] is not validate
+            ):
+                self._validate(path, existing, validate, mark_corrupt=True)
+        except StorageError as ex:
+            raise StorageWriteError(
+                StorageErrorCode.WRITE_BLOCKED_CORRUPT,
+                path,
+                f"existing file is corrupt ({ex.code}); repair or move it first",
+            ) from ex
+        self._corrupt.pop(key, None)
+        self._validated[key] = (self._fingerprint(raw), validate)
+
+    @staticmethod
+    def _fingerprint(raw: bytes) -> bytes:
+        return hashlib.sha256(raw).digest()
 
     def _validate(
         self,

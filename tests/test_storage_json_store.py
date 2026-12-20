@@ -328,6 +328,49 @@ def test_writes_are_blocked_after_a_corrupt_read(tmp_path: Path) -> None:
     assert path.read_bytes() == original
 
 
+def test_write_is_blocked_on_corrupt_file_with_fresh_store(tmp_path: Path) -> None:
+    path = tmp_path / "data.json"
+    original = b'[\n  {"history_id": "x"\n'
+    path.write_bytes(original)
+
+    with pytest.raises(StorageWriteError) as info:
+        JsonStore().write(path, ["fresh"])
+
+    assert info.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_bytes() == original
+
+
+def test_write_is_blocked_on_schema_invalid_file_with_fresh_store(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "data.json"
+    original = b'["forbidden"]\n'
+    path.write_bytes(original)
+
+    with pytest.raises(StorageWriteError) as info:
+        JsonStore().write(path, ["fresh"], validate=reject_forbidden)
+
+    assert info.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_bytes() == original
+
+
+def test_write_revalidates_existing_file_when_validator_changes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "data.json"
+    original = b'["forbidden"]\n'
+    path.write_bytes(original)
+    store = JsonStore()
+
+    assert store.load(path, default_factory=empty_list) == ["forbidden"]
+
+    with pytest.raises(StorageWriteError) as info:
+        store.write(path, ["fresh"], validate=reject_forbidden)
+
+    assert info.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_bytes() == original
+
+
 def test_write_is_unblocked_once_the_user_repairs_the_file(tmp_path: Path) -> None:
     path = tmp_path / "data.json"
     path.write_bytes(b"[")
