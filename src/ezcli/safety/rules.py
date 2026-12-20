@@ -230,6 +230,11 @@ def validate_safety_rules(data: JsonValue) -> None:
         level = item["level"]
         if not isinstance(level, str) or level not in _ALLOWED_RULE_LEVELS:
             violation(f"{where}.level: must be 'blocked' or 'warning'")
+        if rule_id in DEFAULT_BLOCKED_RULE_IDS and level != SafetyLevel.BLOCKED.value:
+            violation(
+                f"{where}.level: default blocked rule {rule_name!r} "
+                "must remain 'blocked'"
+            )
 
         description = item["description"]
         if not isinstance(description, str) or not description.strip():
@@ -245,3 +250,10 @@ def validate_safety_rules(data: JsonValue) -> None:
             )
 
         parse_timestamp(item["created_at"], f"{where}.created_at")
+
+    missing_blocked_ids = DEFAULT_BLOCKED_RULE_IDS - seen_ids
+    if missing_blocked_ids:
+        missing_ids = ", ".join(sorted(missing_blocked_ids))
+        violation(
+            f"safety_rules: missing required default blocked rule(s): {missing_ids}"
+        )

@@ -118,6 +118,34 @@ def test_store_rejects_disabling_default_blocked_rule(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == original
 
 
+@pytest.mark.parametrize("mutation", ["remove", "downgrade"])
+def test_store_rejects_removing_or_downgrading_default_blocked_rule(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path=path)
+    rules = store.ensure_defaults()
+    original = path.read_text(encoding="utf-8")
+
+    required_rule = next(rule for rule in rules if rule.level is SafetyLevel.BLOCKED)
+    if mutation == "remove":
+        tampered = [rule for rule in rules if rule.rule_id != required_rule.rule_id]
+    else:
+        tampered = [
+            replace(rule, level=SafetyLevel.WARNING)
+            if rule.rule_id == required_rule.rule_id
+            else rule
+            for rule in rules
+        ]
+
+    with pytest.raises(StorageValidationError) as exc_info:
+        store.save(tampered)
+
+    assert exc_info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert path.read_text(encoding="utf-8") == original
+
+
 @pytest.mark.parametrize(
     ("mutator", "expected_code"),
     [
