@@ -6,7 +6,6 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
@@ -29,13 +28,12 @@ from ezcli.context import format_shell_path, get_environment_context
 from ezcli.domain.models import (
     ExecutionResult,
     GeneratedCommand,
-    HistoryEntry,
     SafetyLevel,
 )
 from ezcli.execution import execute_command
-from ezcli.history import HistoryStore
 from ezcli.plugins import handle_plugin_command
 from ezcli.safety import check_command
+from ezcli.storage import HistoryEntryView
 from ezcli.tui.commands import SLASH_COMMANDS
 
 SLASH_PREFIX_RE = re.compile(r"/\S*")
@@ -243,11 +241,9 @@ class EZcliApp(App[None]):
         self,
         *,
         service: CommandService | None = None,
-        history_store: HistoryStore | None = None,
     ) -> None:
         super().__init__()
         self.service = service or CommandService()
-        self.history_store = history_store or HistoryStore(Path(".ezcli_history.json"))
         self._state: UIState = UIState.IDLE
         self._request_id: int = 0
         self._prepared: PreparedCommand | None = None
@@ -607,7 +603,7 @@ class EZcliApp(App[None]):
 
         if cleaned_prompt == "/history":
             try:
-                history_text = handle_history_command(self.history_store)
+                history_text = handle_history_command(self.service.history_view)
             except Exception as exc:
                 self._update_result(
                     Text(f"[Lỗi]: Không thể đọc lịch sử ({exc}).", style="red")
@@ -806,13 +802,12 @@ class EZcliApp(App[None]):
             return
 
         prepared = self._prepared
-        prompt = self._last_prompt or prepared.generated.prompt
         request_id = self._next_request_id()
         self._state = UIState.EXECUTING
         self._refresh_actions()
         self._update_result("Đang thực thi lệnh...")
         self.run_worker(
-            lambda: self._execute_in_background(request_id, prepared, prompt),
+            lambda: self._execute_in_background(request_id, prepared),
             thread=True,
         )
 
@@ -820,7 +815,6 @@ class EZcliApp(App[None]):
         self,
         request_id: int,
         prepared: PreparedCommand,
-        prompt: str,
     ) -> None:
         """Run the confirmed command in a worker thread without freezing UI."""
         if sys.platform == "win32":
@@ -841,31 +835,13 @@ class EZcliApp(App[None]):
             cwd=Path(directory) if directory else None,
         )
 
-        final_prepared = replace(prepared, safety=result.safety)
-        history_errors: list[str] = []
+        # One PA03 record per finished request, written exactly once by the service.
+        history_error: str | None = None
         try:
-            self.service.record_outcome(
-                final_prepared,
-                status=result.status,
-                exit_code=result.exit_code,
-            )
-        except Exception as exc:
-            history_errors.append(str(exc))
+            self.service.record_outcome(prepared, result)
+        except Exception as exc:  # keep the UI usable; the warning shows the error
+            history_error = str(exc)
 
-        entry = HistoryEntry(
-            prompt=prompt,
-            command=final_prepared.generated.command,
-            timestamp=datetime.now().astimezone(),
-            safety=result.safety.level,
-            status=result.status,
-            exit_code=result.exit_code,
-        )
-        try:
-            self.history_store.save(entry)
-        except Exception as exc:
-            history_errors.append(str(exc))
-
-        history_error = "; ".join(history_errors) if history_errors else None
         self._dispatch_to_ui(
             self._show_execution_result,
             request_id,
@@ -991,7 +967,7 @@ class ModifyScreen(ModalScreen[str | None]):
             self.dismiss(None)
 
 
-def handle_history_command(store: HistoryStore) -> str:
+def handle_history_command(store: HistoryEntryView) -> str:
     """Đọc lịch sử từ store và định dạng thành chuỗi hiển thị lên TUI."""
     entries = store.load()
     if not entries:
