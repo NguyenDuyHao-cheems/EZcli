@@ -140,12 +140,14 @@ Hàm `validate_alias_name(name: str, *, is_system_command: Callable[[str], bool]
 
 **`AliasStore`** (dùng shared JSON atomic read/write của `HA-02`):
 
-- `load() -> list[CommandAlias]`: nếu tệp chưa tồn tại, tạo `[]`; nếu JSON hỏng hoặc sai cấu trúc (`TC-09`), giữ nguyên tệp cũ trên đĩa và ném lỗi storage.
-- `save(aliases: Sequence[CommandAlias]) -> None`: ghi qua tệp tạm rồi thay thế nguyên tử; nếu lỗi I/O (`UC03 6a`), giữ nguyên tệp cũ và ném lỗi storage.
+- `load() -> list[CommandAlias]`: nếu tệp chưa tồn tại, tạo `[]`; nếu JSON hỏng hoặc sai cấu trúc (`TC-09`), giữ nguyên tệp cũ trên đĩa và ném lỗi storage. Nếu `source_history_id` trỏ tới bản ghi không còn tồn tại, đặt trường này thành `null` và ghi sửa chữa nguyên tử theo D11.
+- `save(aliases: Sequence[CommandAlias]) -> None`: xác thực BR-05 và khóa ngoại `source_history_id`; từ chối tham chiếu history không tồn tại. Ghi qua tệp tạm rồi thay thế nguyên tử; nếu lỗi I/O (`UC03 6a`), giữ nguyên tệp cũ và ném lỗi storage.
 - `get_by_name(alias_name: str) -> CommandAlias | None`
 - `upsert(alias: CommandAlias) -> CommandAlias`
 - `delete(alias_name: str) -> bool`
 - `clear_source_history(history_id: str) -> int`: đặt `source_history_id = None` cho các alias trỏ tới bản ghi lịch sử vừa bị xóa (FIFO hoặc xóa tay), trả về số alias đã cập nhật.
+
+BR-05 được áp dụng cả khi xác thực dữ liệu đọc/ghi trong store. Có thể truyền `is_system_command` vào `AliasStore` để kiểm tra các lệnh hệ thống phụ thuộc môi trường; danh sách lệnh Linux cố định luôn được chặn.
 
 **`AliasService`** (nghiệp vụ `UC03`):
 

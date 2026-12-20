@@ -92,7 +92,7 @@ Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 by
 | `E_FK_MISSING` | Khóa ngoại không tồn tại | Giữ nguyên |
 | `E_PERMISSION_DENIED` | Thiếu quyền đọc/ghi (`PermissionError`) | Giữ nguyên |
 | `E_IO` | Lỗi I/O khác (đầy đĩa, mất thư mục) | Giữ nguyên; xóa tệp tạm |
-| `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất báo hỏng | Giữ nguyên (D4) |
+| `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất hoặc bước kiểm tra trước ghi phát hiện nội dung hỏng | Giữ nguyên (D4) |
 
 **Lớp ngoại lệ (HA-02).** Mọi lớp kế thừa `StorageError(code, path, detail)`; TUI chỉ cần bắt `StorageError`, store nào cần phân biệt thì bắt lớp con:
 
@@ -104,9 +104,10 @@ Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 by
 
 Tên `StorageReadError`/`StorageWriteError` khớp đề xuất trong `safety_alias_contract.md` §4.4; `StorageError` khớp `ui_contract.md`. Hành vi đã chốt trong code:
 
-- `E_WRITE_BLOCKED_CORRUPT` chỉ phát sinh khi gọi `write()` trực tiếp sau một lần đọc báo hỏng. `update()` luôn đọc lại tệp trước, nên báo lại đúng lỗi đọc gốc (nhiều thông tin hơn).
+- `write()` kiểm tra nội dung tệp hiện có trước khi thay thế, kể cả với một `JsonStore` instance mới; nếu JSON/schema hỏng thì ném `E_WRITE_BLOCKED_CORRUPT` và giữ nguyên tệp. `update()` luôn đọc lại tệp trước, nên báo đúng lỗi đọc gốc (nhiều thông tin hơn).
+- Kết quả kiểm tra trước đó chỉ được tái sử dụng nếu byte trên đĩa và validator chưa đổi; history dùng cùng validator migration-aware khi đọc và ghi.
 - Chỉ lỗi **nội dung** (malformed, shape, schema, trùng, FK) mới chặn ghi. Lỗi I/O hoặc quyền khi đọc là tạm thời và không khóa tệp.
-- Khi người dùng sửa tệp tay và lần đọc kế tiếp thành công, việc chặn ghi được gỡ.
+- Khi người dùng sửa tệp tay, lần đọc hoặc kiểm tra trước ghi thành công sẽ gỡ chặn ghi.
 - Đọc chấp nhận BOM UTF-8 (Notepad trên Windows hay thêm); ghi không bao giờ thêm BOM. `NaN`/`Infinity` bị coi là JSON hỏng khi đọc và bị từ chối khi ghi.
 - Tệp được ghi ở dạng nhị phân với `\n`, nên không bị đổi thành CRLF trên Windows.
 
@@ -205,7 +206,7 @@ Module `ezcli/storage/history_store.py`. `format_timestamp` được chuyển sa
 Hành vi đã chốt trong code:
 
 - **FIFO.** Giới hạn lấy từ `max_entries()` (thường là `config.max_history_entries`), kẹp trong 1..1000. Vượt giới hạn thì bỏ phần đầu mảng trong **cùng** lần ghi.
-- **D11 (đã triển khai phía history).** Sau khi ghi history thành công, store gọi `on_evicted(ids)` với các `history_id` vừa bị loại; HAO-04 nối callback này tới `AliasStore.clear_source_history`. Callback ném `StorageError` thì `append` vẫn thành công (không báo lỗi giả gây ghi trùng), các id được giữ trong `pending_evicted` và gửi lại ở lần `append` kế tiếp. Phần "alias tự sửa tham chiếu treo khi đọc" thuộc `AliasStore` (HANH-03), chưa có.
+- **D11.** Sau khi ghi history thành công, store gọi `on_evicted(ids)` với các `history_id` vừa bị loại; HAO-04 nối callback này tới `AliasStore.clear_source_history`. Callback ném `StorageError` thì `append` vẫn thành công (không báo lỗi giả gây ghi trùng), các id được giữ trong `pending_evicted` và gửi lại ở lần `append` kế tiếp. Ngoài callback, `AliasStore.load()` tự đặt `source_history_id` bị treo thành `null` và ghi sửa chữa nguyên tử; `save()` từ chối FK không tồn tại. History không đọc được thì lỗi được truyền lên và alias không bị sửa.
 - **FK.** Chỉ kiểm khi ghi (`append`) và khi gọi `check_integrity()`; đọc thường không kiểm FK. Bỏ qua nếu không truyền provider.
 - **Migration.** Lần `append` đầu tiên lên tệp cần migrate sao chép tệp gốc thành `history.json.pre-migration` (một lần, không ghi đè) rồi mới ghi. Trường lạ được giữ. Thiếu trường bắt buộc không-null là `E_SCHEMA_INVALID`, tệp không đổi.
 - **Strict theo tệp (D6).** Một bản ghi hỏng làm cả tệp báo lỗi, kèm chỉ số bản ghi; ghi bị chặn như mọi tệp hỏng (§5).
