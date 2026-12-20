@@ -5,14 +5,27 @@ from pathlib import Path
 from time import monotonic_ns
 
 from ezcli.domain.models import ExecutionResult as ExecutionResult
-from ezcli.domain.models import ExecutionStatus
+from ezcli.domain.models import ExecutionStatus, SafetyLevel, SafetyResult
 from ezcli.safety import check_command
+
+
+def _same_warning_assessment(
+    current: SafetyResult,
+    confirmed: SafetyResult,
+) -> bool:
+    return (
+        current.level == confirmed.level == SafetyLevel.WARNING
+        and current.reasons == confirmed.reasons
+        and tuple((item.rule_id, item.matched_text) for item in current.matched_rules)
+        == tuple((item.rule_id, item.matched_text) for item in confirmed.matched_rules)
+    )
 
 
 def execute_command(
     command: str,
     *,
     confirmed: bool,
+    confirmed_safety: SafetyResult | None = None,
     cwd: Path | None = None,
     timeout: float = 30.0,
 ) -> ExecutionResult:
@@ -31,6 +44,17 @@ def execute_command(
             status=ExecutionStatus.CANCELLED,
             safety=safety,
             stderr="Execution cancelled: user confirmation is required.",
+        )
+
+    if (
+        safety.level == SafetyLevel.WARNING
+        and confirmed_safety is not None
+        and not _same_warning_assessment(safety, confirmed_safety)
+    ):
+        return ExecutionResult(
+            status=ExecutionStatus.CANCELLED,
+            safety=safety,
+            stderr="Safety warnings changed; updated confirmation is required.",
         )
 
     started_at = monotonic_ns()

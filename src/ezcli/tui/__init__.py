@@ -27,13 +27,14 @@ from ezcli.application import CommandService, PreparedCommand
 from ezcli.context import format_shell_path, get_environment_context
 from ezcli.domain.models import (
     ExecutionResult,
+    ExecutionStatus,
     GeneratedCommand,
     SafetyLevel,
 )
 from ezcli.execution import execute_command
 from ezcli.plugins import handle_plugin_command
 from ezcli.safety import check_command
-from ezcli.storage import HistoryEntryView
+from ezcli.storage import HistoryEntryView, StorageError
 from ezcli.tui.commands import SLASH_COMMANDS
 
 SLASH_PREFIX_RE = re.compile(r"/\S*")
@@ -661,6 +662,58 @@ class EZcliApp(App[None]):
         self._reset_to_idle(prompt_text=prompt)
         self._update_result(Text(f"[Lỗi]: {error}", style="red"))
 
+    def _show_safety_error(
+        self,
+        error: StorageError,
+        prepared: PreparedCommand | None = None,
+        request_id: int | None = None,
+    ) -> None:
+        """Surface safety storage failures and restore an actionable UI state."""
+        if request_id is not None and request_id != self._request_id:
+            return
+        if prepared is not None:
+            self._prepared = prepared
+        self._state = UIState.REVIEW if self._prepared is not None else UIState.IDLE
+        self._refresh_actions()
+
+        message = Text(
+            f"[Lỗi]: Không thể kiểm tra an toàn của lệnh ({error}).\n\n",
+            style="red",
+        )
+        if self._prepared is not None:
+            message.append_text(
+                self._render_prepared(
+                    self._prepared,
+                    explanation=self._prepared.generated.explanation or None,
+                )
+            )
+        self._update_result(message)
+
+    def _request_updated_safety_confirmation(
+        self,
+        request_id: int,
+        prepared: PreparedCommand,
+    ) -> None:
+        """Show and confirm a warning that changed after the previous review."""
+        if request_id != self._request_id:
+            return
+        self._prepared = prepared
+        self._state = UIState.CONFIRMING
+        self._refresh_actions()
+
+        message = Text(
+            "Quy tắc cảnh báo đã thay đổi; vui lòng xem lại trước khi thực thi.\n\n",
+            style="yellow",
+        )
+        message.append_text(
+            self._render_prepared(
+                prepared,
+                explanation=prepared.generated.explanation or None,
+            )
+        )
+        self._update_result(message)
+        self.push_screen(ConfirmScreen(prepared), self._on_confirmation)
+
     def _show_prepared_result(
         self,
         request_id: int,
@@ -683,7 +736,11 @@ class EZcliApp(App[None]):
 
         self._last_prompt = prompt
         if result.command:
-            safety = check_command(result.command)
+            try:
+                safety = check_command(result.command)
+            except StorageError as exc:
+                self._show_safety_error(exc)
+                return
             context = get_environment_context()
             prepared = PreparedCommand(
                 generated=GeneratedCommand(prompt=prompt, command=result.command),
@@ -771,6 +828,11 @@ class EZcliApp(App[None]):
             if cleaned == self._prepared.generated.command
             else ""
         )
+        try:
+            safety = check_command(cleaned)
+        except StorageError as exc:
+            self._show_safety_error(exc, self._prepared)
+            return
         updated = replace(
             self._prepared,
             generated=replace(
@@ -778,7 +840,7 @@ class EZcliApp(App[None]):
                 command=cleaned,
                 explanation=explanation,
             ),
-            safety=check_command(cleaned),
+            safety=safety,
         )
         self._show_result(updated)
 
@@ -829,11 +891,33 @@ class EZcliApp(App[None]):
                 pass
 
         directory = prepared.context.working_directory if prepared.context else ""
-        result = execute_command(
-            prepared.generated.command,
-            confirmed=True,
-            cwd=Path(directory) if directory else None,
-        )
+        try:
+            result = execute_command(
+                prepared.generated.command,
+                confirmed=True,
+                confirmed_safety=prepared.safety,
+                cwd=Path(directory) if directory else None,
+            )
+        except StorageError as exc:
+            self._dispatch_to_ui(
+                self._show_safety_error,
+                exc,
+                prepared,
+                request_id,
+            )
+            return
+
+        if (
+            result.status == ExecutionStatus.CANCELLED
+            and result.safety.level == SafetyLevel.WARNING
+        ):
+            updated = replace(prepared, safety=result.safety)
+            self._dispatch_to_ui(
+                self._request_updated_safety_confirmation,
+                request_id,
+                updated,
+            )
+            return
 
         # One PA03 record per finished request, written exactly once by the service.
         history_error: str | None = None
