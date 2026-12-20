@@ -18,11 +18,25 @@ from ezcli.storage import (
     StorageErrorCode,
     StorageReadError,
     StorageValidationError,
+    StorageWriteError,
+)
+
+VALID_HISTORY_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "storage" / "valid" / "history.json"
 )
 
 
 def timestamp(value: str = "2026-12-20T10:00:00+07:00") -> datetime:
     return datetime.fromisoformat(value)
+
+
+@pytest.fixture(autouse=True)
+def isolate_history_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("EZCLI_DATA_DIR", str(tmp_path / "data"))
+
+
+def write_valid_history(path: Path) -> None:
+    path.write_bytes(VALID_HISTORY_FIXTURE.read_bytes())
 
 
 def make_alias(
@@ -52,12 +66,14 @@ def test_missing_alias_file_is_initialised_as_empty_list(tmp_path: Path) -> None
 
 def test_alias_fixture_roundtrip(tmp_path: Path) -> None:
     path = tmp_path / "aliases.json"
+    history_path = tmp_path / "history.json"
+    write_valid_history(history_path)
     fixture = (Path(__file__).parent / "fixtures" / "aliases_valid.json").read_text(
         encoding="utf-8"
     )
     path.write_text(fixture, encoding="utf-8")
 
-    aliases = AliasStore(path).load()
+    aliases = AliasStore(path, history_path=history_path).load()
 
     assert [alias.alias_name for alias in aliases] == ["find-big-logs", "findpy"]
     assert aliases[0].created_at.tzinfo is not None
@@ -78,6 +94,30 @@ def test_malformed_alias_file_is_preserved_and_read_error_is_raised(
 
     assert info.value.code is StorageErrorCode.JSON_MALFORMED
     assert path.read_bytes() == before
+
+
+def test_save_preserves_malformed_alias_file(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    malformed = b"["
+    path.write_bytes(malformed)
+
+    with pytest.raises(StorageWriteError) as info:
+        AliasStore(path).save([make_alias()])
+
+    assert info.value.code is StorageErrorCode.WRITE_BLOCKED_CORRUPT
+    assert path.read_bytes() == malformed
+
+
+def test_schema_invalid_alias_file_is_preserved(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    invalid = b'[{"alias_id": "not-a-uuid"}]\n'
+    path.write_bytes(invalid)
+
+    with pytest.raises(StorageValidationError) as info:
+        AliasStore(path).load()
+
+    assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert path.read_bytes() == invalid
 
 
 @pytest.mark.parametrize(
@@ -132,16 +172,81 @@ def test_upsert_insert_replace_and_delete(tmp_path: Path) -> None:
 def test_duplicate_alias_name_is_rejected(tmp_path: Path) -> None:
     store = AliasStore(tmp_path / "aliases.json")
     store.save([make_alias()])
+    original = store.path.read_bytes()
     duplicate = make_alias(alias_id="4e6f8ca2-3d5f-4b7c-9e1f-468ace135790")
 
     with pytest.raises(StorageValidationError) as info:
         store.save([make_alias(), duplicate])
 
     assert info.value.code is StorageErrorCode.UNIQUE_VIOLATION
+    assert store.path.read_bytes() == original
+
+
+def test_alias_store_rejects_reserved_names(tmp_path: Path) -> None:
+    store = AliasStore(
+        tmp_path / "aliases.json",
+        is_system_command=lambda name: name == "custom-command",
+    )
+
+    for name in ("rm", "custom-command"):
+        with pytest.raises(StorageValidationError) as info:
+            store.save([make_alias(name=name)])
+        assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+
+
+def test_save_rejects_source_history_id_missing_from_history(
+    tmp_path: Path,
+) -> None:
+    history_path = tmp_path / "history.json"
+    history_path.write_text("[]", encoding="utf-8")
+    store = AliasStore(tmp_path / "aliases.json", history_path=history_path)
+
+    with pytest.raises(StorageValidationError) as info:
+        store.save(
+            [make_alias(source_history_id="b4a2d9f3-5c8e-4f2b-8a43-223344556677")]
+        )
+
+    assert info.value.code is StorageErrorCode.FK_MISSING
+    assert not store.path.exists()
+
+
+def test_load_repairs_dangling_source_history_reference(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    history_path = tmp_path / "history.json"
+    write_valid_history(history_path)
+    store = AliasStore(path, history_path=history_path)
+    source_id = "a3f1c8e2-4b7d-4e1a-9f32-112233445566"
+    store.save([make_alias(source_history_id=source_id)])
+
+    history_path.write_text("[]", encoding="utf-8")
+
+    aliases = store.load()
+
+    assert aliases[0].source_history_id is None
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved[0]["source_history_id"] is None
+
+
+def test_load_preserves_aliases_when_history_is_malformed(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    history_path = tmp_path / "history.json"
+    write_valid_history(history_path)
+    store = AliasStore(path, history_path=history_path)
+    store.save([make_alias(source_history_id="a3f1c8e2-4b7d-4e1a-9f32-112233445566")])
+    aliases_before = path.read_bytes()
+    history_path.write_bytes(b"[")
+
+    with pytest.raises(StorageReadError) as info:
+        store.load()
+
+    assert info.value.code is StorageErrorCode.JSON_MALFORMED
+    assert path.read_bytes() == aliases_before
 
 
 def test_clear_source_history_clears_only_matching_aliases(tmp_path: Path) -> None:
-    store = AliasStore(tmp_path / "aliases.json")
+    history_path = tmp_path / "history.json"
+    write_valid_history(history_path)
+    store = AliasStore(tmp_path / "aliases.json", history_path=history_path)
     history_id = "a3f1c8e2-4b7d-4e1a-9f32-112233445566"
     matching = make_alias(source_history_id=history_id)
     untouched = make_alias(
@@ -149,6 +254,8 @@ def test_clear_source_history_clears_only_matching_aliases(tmp_path: Path) -> No
         alias_id="5f7a9db3-4e6a-4c8d-af20-579bdf246801",
     )
     store.save([matching, untouched])
+
+    history_path.write_text("[]", encoding="utf-8")
 
     assert store.clear_source_history(history_id) == 1
     aliases = store.load()

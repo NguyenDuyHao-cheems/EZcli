@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 from ezcli.domain.models import CommandAlias
-from ezcli.storage.errors import (
-    StorageErrorCode,
-)
+from ezcli.storage.errors import StorageErrorCode, StorageValidationError
+from ezcli.storage.history_store import HISTORY_FILENAME, HistoryStore
 from ezcli.storage.json_store import JsonStore, JsonValue
 from ezcli.storage.paths import storage_path
 from ezcli.storage.validation import (
@@ -176,7 +176,11 @@ def alias_from_dict(data: dict[str, JsonValue]) -> CommandAlias:
     )
 
 
-def validate_aliases(data: JsonValue) -> None:
+def validate_aliases(
+    data: JsonValue,
+    *,
+    is_system_command: Callable[[str], bool] | None = None,
+) -> None:
     """Validate aliases.json against the PA03 schema and BR-05."""
     items = require_array(data, "aliases")
     seen_ids: set[str] = set()
@@ -214,6 +218,14 @@ def validate_aliases(data: JsonValue) -> None:
         command = item["command"]
         if not isinstance(command, str) or not command.strip():
             violation(f"{where}.command: must be a non-empty string")
+        try:
+            validate_alias_name(
+                alias_name,
+                command,
+                is_system_command=is_system_command,
+            )
+        except AliasValidationError as ex:
+            violation(f"{where}: BR-05 validation failed ({ex.code})")
 
         description = item["description"]
         if description is not None and not isinstance(description, str):
@@ -239,26 +251,81 @@ class AliasStore:
         self,
         path: Path | None = None,
         json_store: JsonStore | None = None,
+        *,
+        history_path: Path | None = None,
+        is_system_command: Callable[[str], bool] | None = None,
     ) -> None:
         self.path = Path(path) if path is not None else storage_path(ALIASES_FILENAME)
+        self._history_path = (
+            Path(history_path)
+            if history_path is not None
+            else storage_path(HISTORY_FILENAME)
+        )
         self._json_store = json_store if json_store is not None else JsonStore()
+        self._is_system_command = is_system_command
 
     def load(self) -> list[CommandAlias]:
+        aliases = self._read_aliases()
+        referenced_ids = {
+            alias.source_history_id
+            for alias in aliases
+            if alias.source_history_id is not None
+        }
+        if not referenced_ids:
+            return aliases
+
+        history_ids = self._history_ids()
+        repaired = [
+            replace(alias, source_history_id=None)
+            if alias.source_history_id is not None
+            and alias.source_history_id not in history_ids
+            else alias
+            for alias in aliases
+        ]
+        if repaired != aliases:
+            self._write_aliases(repaired)
+        return repaired
+
+    def _read_aliases(self) -> list[CommandAlias]:
         raw = self._json_store.load(
             self.path,
             default_factory=lambda: [],
-            validate=validate_aliases,
+            validate=self._validate_aliases,
         )
         assert isinstance(raw, list)
         return [alias_from_dict(item) for item in raw if isinstance(item, dict)]
 
     def save(self, aliases: Sequence[CommandAlias]) -> None:
+        referenced_ids = {
+            alias.source_history_id
+            for alias in aliases
+            if alias.source_history_id is not None
+        }
+        if referenced_ids:
+            missing_ids = referenced_ids - self._history_ids()
+            if missing_ids:
+                raise StorageValidationError(
+                    StorageErrorCode.FK_MISSING,
+                    self.path,
+                    "aliases reference missing history entries: "
+                    + ", ".join(sorted(missing_ids)),
+                )
+        self._write_aliases(aliases)
+
+    def _write_aliases(self, aliases: Sequence[CommandAlias]) -> None:
         payload: list[JsonValue] = [alias_to_dict(alias) for alias in aliases]
         self._json_store.write(
             self.path,
             payload,
-            validate=validate_aliases,
+            validate=self._validate_aliases,
         )
+
+    def _validate_aliases(self, data: JsonValue) -> None:
+        validate_aliases(data, is_system_command=self._is_system_command)
+
+    def _history_ids(self) -> set[str]:
+        history = HistoryStore(self._json_store, self._history_path)
+        return {record.history_id for record in history.load()}
 
     def get_by_name(self, alias_name: str) -> CommandAlias | None:
         for alias in self.load():
@@ -290,25 +357,24 @@ class AliasStore:
         return True
 
     def clear_source_history(self, history_id: str) -> int:
-        aliases = self.load()
-        updated: list[CommandAlias] = []
-        changed = 0
-        for alias in aliases:
-            if alias.source_history_id == history_id:
-                updated.append(
-                    CommandAlias(
-                        alias_id=alias.alias_id,
-                        alias_name=alias.alias_name,
-                        command=alias.command,
-                        description=alias.description,
-                        source_history_id=None,
-                        created_at=alias.created_at,
-                        updated_at=alias.updated_at,
-                    )
-                )
-                changed += 1
-            else:
-                updated.append(alias)
-        if changed:
-            self.save(updated)
+        aliases = self._read_aliases()
+        referenced_ids = {
+            alias.source_history_id
+            for alias in aliases
+            if alias.source_history_id is not None
+        }
+        history_ids = self._history_ids() if referenced_ids else set()
+        changed = sum(alias.source_history_id == history_id for alias in aliases)
+        updated = [
+            replace(alias, source_history_id=None)
+            if alias.source_history_id is not None
+            and (
+                alias.source_history_id == history_id
+                or alias.source_history_id not in history_ids
+            )
+            else alias
+            for alias in aliases
+        ]
+        if updated != aliases:
+            self._write_aliases(updated)
         return changed
