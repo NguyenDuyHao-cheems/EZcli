@@ -99,9 +99,11 @@ TUI chỉ gọi qua tầng service, không tự tạo `HistoryStore` riêng và 
 ### 3.3. `AliasService` (`HANH-04` — Hạnh)
 
 - `list_aliases() -> list[CommandAlias]`: trả danh sách alias; nếu `aliases.json` hỏng thì ném `StorageError` và giữ nguyên tệp (`TC-09`).
-- `create_alias(alias_name: str, command: str, description: str = "", *, overwrite: bool = False) -> CommandAlias`: kiểm tra tên theo `BR-05` và cú pháp Bash của `command` (ném `InvalidAliasError` nếu sai), kiểm tra trùng tên (ném `AliasExistsError` khi `overwrite=False`), ghi atomic.
-- `update_alias(alias_id: str, alias_name: str, command: str, description: str = "", *, overwrite: bool = False) -> CommandAlias`: áp dụng cùng kiểm tra `BR-05` và cú pháp Bash; nếu đổi tên trùng với alias khác (`other.alias_id != alias_id`) thì ném `AliasExistsError` khi `overwrite=False`, hoặc xóa bản ghi trùng tên cũ và lưu bản ghi đang sửa khi `overwrite=True` để giữ `alias_name` duy nhất.
-- `delete_alias(alias_id: str) -> None`: xóa alias theo `alias_id`.
+- `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False) -> CommandAlias`: kiểm tra tên theo `BR-05` và cú pháp bằng `bash -n -c` (chỉ phân tích, không thực thi); kiểm tra trùng tên (ném `AliasAlreadyExistsError` khi `overwrite=False`), ghi atomic.
+- `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False) -> CommandAlias`: định danh bản ghi bằng ID; trường bỏ qua giữ nguyên, truyền `description=None` để xóa mô tả. Kiểm tra BR-05 và cú pháp Bash khi có command mới. Nếu đổi tên trùng alias khác, mặc định ném `AliasAlreadyExistsError`; `overwrite=True` thay alias trùng bằng bản ghi đang sửa, giữ ID và ngày tạo của bản ghi đang sửa.
+- `delete_alias(alias_id: str) -> None`: xóa alias theo `alias_id`, ném `AliasNotFoundError` nếu không tồn tại.
+- Service dùng `AliasValidationError`, `AliasAlreadyExistsError`, `AliasNotFoundError` (đều kế thừa `AliasError`); lỗi storage tiếp tục truyền lên dưới dạng `StorageError`.
+- Khi người dùng hủy hộp thoại ghi đè (`N`/`Esc`), UI không gọi lại service với `overwrite=True`; bản ghi cũ không đổi.
 
 ## 4. Điểm cần nhóm chốt trước Phase 2
 
