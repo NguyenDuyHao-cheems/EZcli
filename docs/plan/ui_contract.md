@@ -1,6 +1,6 @@
 # UI flow và contract — EZcli (DUONG-01)
 
-Thiết kế màn hình, luồng trạng thái, phím tắt và contract giữa TUI với tầng service cho `DUONG-02`–`DUONG-04`, đối chiếu theo [PA02](../PA/PA02_Nhom09.md), [PA03](../PA/PA03_Nhom09.html), [PA04](../PA/PA04_Nhom09.md), [bug_report.md](../bug/bug_report.md) và baseline `HAO-01` trong [implement_plan.md](implement_plan.md).
+Thiết kế màn hình, luồng trạng thái, phím tắt và contract giữa TUI với tầng service cho `DUONG-02`–`DUONG-04`, đối chiếu theo [PA02](../PA/PA02_Nhom09.md), [PA03](../PA/PA03_Nhom09.html), [PA04](../PA/PA04_Nhom09.md), [bug register issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47) và baseline `HAO-01` trong [implement_plan.md](implement_plan.md).
 
 ## 1. Quy ước bàn phím
 
@@ -105,7 +105,7 @@ TUI chỉ gọi qua tầng service, không tự tạo `HistoryStore` riêng và 
 
 ## 4. Điểm cần nhóm chốt trước Phase 2
 
-Các điểm này gắn với mục *Mâu thuẫn cần chốt* trong [matrix_check.md](matrix_check.md) (trạng thái hiện tại: **chờ Hào, Hà, Hạnh xác nhận trên PR #17**):
+Các điểm này gắn với mục *Mâu thuẫn cần chốt* trong [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46#mâu-thuẫn-cần-chốt) (trạng thái hiện tại: **chờ Hào, Hà, Hạnh xác nhận trên PR #17**):
 
 1. Hủy tại `ConfirmScreen` (`N`/`Esc`) quay về `REVIEW` thay vì kết thúc về `IDLE` như `PA02 UC01 8b`, để khớp test hiện có của `HAO-03` và cho người dùng xem giải thích hoặc sửa lệnh trước khi quyết định hủy hẳn; có test riêng cho nhánh hủy này bên cạnh `PA04 TC-02`.
 2. Giữ `[M]odify` cho `SAFE`/`WARNING` bên cạnh 3 hành động trong PA04 (`Thực thi`, `Giải thích`, `Hủy`), còn `BLOCKED` khóa cả `[E]` và `[M]` đúng theo `PA02 UC01 6b`; `ConfirmScreen` nhận trực tiếp phím `Y`/`N` (`Esc`) để khớp `[Y/n]` trong `PA04 TC-01`.

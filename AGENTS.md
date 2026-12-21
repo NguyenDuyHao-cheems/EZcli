@@ -85,25 +85,25 @@ Safety is checked twice: once at generation (application) and again at execution
 
 ## PA traceability (mandatory)
 
-- Before coding, read `implement_plan.md`, `matrix_check.md` and the relevant PA requirements. Identify task IDs and PA IDs.
-- Every PR changing implementation, tests or PA documents MUST update the affected rows in `matrix_check.md` in the same PR; if none are affected, explain why in the PR description.
+- Before coding, read the [implementation plan](docs/plan/implement_plan.md), the relevant PA requirements and the [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46). Identify task and PA IDs.
+- For each PR changing implementation, tests or PA documents, post evidence for affected PA IDs as a comment on the PA matrix issue and link that comment in the PR description. If no PA IDs are affected, explain why in the PR description.
 - Record status, code path/symbol, verification command or test ID, actual result, commit/PR reference and date. Never mark Verified/PASS without executed evidence. Use NOT RUN when unavailable.
-- Add missing requirement rows when discovered; preserve traceability and report PA conflicts as blockers rather than silently changing requirements.
-- Downgrade status on regressions. Reviewers must check matrix accuracy and evidence before merge. At release, review TC01–10 and unresolved blockers.
+- Record newly identified requirements and PA conflicts on the PA matrix issue. Flag conflicts as blockers.
+- Downgrade status on regressions. Reviewers must verify the linked evidence against the PR before merge. At release, review TC01–10 and unresolved blockers.
 - Follow the task dependencies and DoD in `implement_plan.md`; do not bypass safety checks to satisfy a test.
 
 ## Docs
 - go to /docs/ to read before coding.
-- bug/ for bugs that have in repos.
-- plan/ for phase and task for each member in team. Matrix_check is to check if the codebase satisfy the requirement in PA/
+- Track bugs in [GitHub Issues](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47). Record the BUG ID, status and verification evidence in a comment for a migrated bug. Open an issue for each new bug.
+- Use `docs/plan/` for phases, tasks and design contracts.
 - PA/ for the knowledge, requirement, design, and testing for this project
 
 ## GitHub task management (mandatory for agents and members)
 
-- Live task owner, status, dependencies and progress belong in [GitHub Issues](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task); the plan and PA matrix remain specifications/evidence, not duplicate status boards.
+- Live task owner, status, dependencies and progress belong in [GitHub Issues](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task).
 - Read the linked Issue and dependency Issues before editing. Do not claim a task, bypass a dependency or close somebody else's work without authorization. If access is missing, report it.
 - Once authorized to work on a task, set `status:in-progress`, then post a short start comment with the branch and intended tests. Use `python scripts/taskboard.py status <issue> in-progress` or equivalent GitHub MCP / CLI. Update the Issue after meaningful milestones (done, next, blockers, test evidence); do not publish secrets or raw local prompts/logs.
 - Use exactly one `status:*` label. `status:blocked` requires a comment describing why, the dependency or decision needed, and the next action. No claims of progress based on merely opening a file.
-- Open a focused PR against `dev`; use `Closes #<issue>` only when the task is actually fulfilled. Draft = in-progress; ready for review = in-review. Partial PRs use `Refs #<issue>`, not Closes. Record test results and PA matrix in the PR.
+- Open a focused PR against `dev`; use `Closes #<issue>` only when the task is actually fulfilled. Draft = in-progress; ready for review = in-review. Partial PRs use `Refs #<issue>`, not Closes. Record test results and link PA or bug evidence in the PR.
 - Done means integrated deliverable with evidence; leave acceptance tests NOT RUN when not performed. Review and merge are human decisions; don't close before integration. A merged PR with a closing keyword closes the Issue; if unavailable, authorized maintainer verifies and closes as completed.
 - Read [task workflow](docs/plan/task_workflow.md) for commands, dashboard and dependency refresh. Labels are the live source; Project fields are optional synchronized views.

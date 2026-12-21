@@ -20,7 +20,8 @@ assignees: ''
 ## Definition of Done
 - [ ] Output and task criteria
 - [ ] Tests and actual results or NOT RUN
-- [ ] PA matrix updated or unaffected with explanation
+- [ ] PR links the evidence comment in the [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46) or explains why PA is unaffected
+- [ ] PR links bug evidence when applicable ([migrated bugs](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47))
 - [ ] Reviewed and merged into dev
 
 ## Progress

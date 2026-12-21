@@ -1,6 +1,6 @@
 # EZcli — GitHub task workflow
 
-Live source: [all plan tasks](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task). Plan: [implement_plan.md](implement_plan.md). Evidence: [matrix_check.md](matrix_check.md). Development target: `dev`; release target: `main`. Original 19 tasks were migrated on 19/12/2026; the IDs, deadlines, ownership and dependencies are preserved. A merged design/implementation deliverable is Done for tracking, not proof of all PA acceptance tests or group decisions. Check open contract decisions in the associated PRs before integration.
+Live source: [all plan tasks](https://github.com/NguyenDuyHao-cheems/EZcli/issues?q=is%3Aissue+label%3Aezcli-task). Plan: [implement_plan.md](implement_plan.md). Evidence is tracked in the [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46) and [bug register issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47). Development target: `dev`; release target: `main`. Original 19 tasks were migrated on 19/12/2026; the IDs, deadlines, ownership and dependencies are preserved. A merged design/implementation deliverable is Done for tracking, not proof of all PA acceptance tests or group decisions. Check open contract decisions in the associated PRs before integration.
 
 ## Lifecycle and operating rules
 
@@ -19,8 +19,14 @@ One label only. Issue state is authoritative for closure. `blocked:dependency` i
 1. Authenticate once with `gh auth login` (or use authorized GitHub MCP). Use `python scripts/taskboard.py list` to see real-time status from GitHub without pulling code. `gh issue view 30 --comments` provides scope, dependency and evidence.
 2. When assigned/authorized, check dependencies, then `python scripts/taskboard.py status 30 in-progress`. Comment with branch, scope and intended checks: `gh issue comment 30 --body 'Started: feat/ha-03-history-store; next: schema and migration tests.'`
 3. After a meaningful milestone: `gh issue comment 30 --body 'Done: schema validation. Next: migration/FIFO. Tests: NOT RUN.'` Tick acceptance criteria only as supported. Use `python scripts/taskboard.py status 30 blocked` and a comment when blocked. For dependency-only blockers use `python scripts/taskboard.py refresh` to reconcile; manual blockers are preserved.
-4. Open a PR against dev: `gh pr create --base dev --draft`. Include `Closes #30` in the body only when the PR resolves the entire Issue (partial work uses `Refs #30`). Set in-review when ready; verify test results, matrix and owner review before merge. `python scripts/taskboard.py status 30 in-review` is available regardless of Actions.
+4. Open a PR against dev: `gh pr create --base dev --draft`. Include `Closes #30` in the body only when the PR resolves the entire Issue (partial work uses `Refs #30`). Set in-review when ready; complete the evidence steps below and verify owner review before merge. `python scripts/taskboard.py status 30 in-review` is available regardless of Actions.
 5. GitHub closes linked Issues when a completing PR merges into default dev. Verify closure, use `python scripts/taskboard.py refresh` to reconcile done labels and dependency readiness. Do not mark an unmerged task Done or close it manually simply because code exists. The workflow automates labels and dependency refresh if enabled; it is not CI, and all test/lint/type checks remain manual.
+
+## PA và bug evidence
+
+- Khi PR thay đổi implementation, test hoặc tài liệu PA, ghi comment vào [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46) cho các mã PA/TC bị ảnh hưởng. Ghi task, trạng thái, path/symbol, lệnh hoặc test ID, kết quả thực tế, commit hoặc PR đã kiểm và ngày. Ghi `NOT RUN` nếu chưa chạy. Nếu không ảnh hưởng PA, giải thích trong mô tả PR.
+- Khi xử lý BUG đã chuyển giao, ghi mã BUG, trạng thái và bằng chứng vào comment trên [bug register issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47). Với lỗi mới, mở issue riêng và ghi cách tái hiện, kết quả mong đợi và bằng chứng xác minh.
+- Dẫn link trực tiếp đến comment bằng chứng trong PR. Reviewer đối chiếu trước khi merge. Nếu kết quả thay đổi sau review hoặc sau merge, thêm comment cập nhật. Khi release, đối chiếu TC01–10 và các blocker theo từng mã PA/TC.
 
 ## GitHub Projects setup (repository owner, once)
 

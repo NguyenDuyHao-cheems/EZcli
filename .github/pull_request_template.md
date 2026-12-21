@@ -7,7 +7,8 @@ Closes #
 ## Verification
 - Commands / test IDs:
 - Actual results (or NOT RUN):
-- PA matrix updated or reason unaffected:
+- Evidence comment in the [PA matrix issue](https://github.com/NguyenDuyHao-cheems/EZcli/issues/46) or reason PA is unaffected:
+- Bug issue or [bug register](https://github.com/NguyenDuyHao-cheems/EZcli/issues/47) evidence comment, if applicable:
 
 ## Review checklist
 - [ ] Target is dev (main only for release)
