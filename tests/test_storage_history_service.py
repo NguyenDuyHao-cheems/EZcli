@@ -1,9 +1,10 @@
-"""HistoryService and the fuzzy helpers behind it."""
+"""HistoryService (UC02 backend) and the fuzzy helpers behind it."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import time
 import uuid
 from datetime import timedelta
@@ -27,6 +28,7 @@ from ezcli.storage.fuzzy import (
     make_haystack,
     query_tokens,
     score,
+    score_token,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "storage"
@@ -37,7 +39,7 @@ def fixture_records() -> list[HistoryRecord]:
     return [HistoryRecord.from_dict(entry) for entry in data]
 
 
-BASE = fixture_records()[0]
+BASE = fixture_records()[0]  # safe/success, no rule matches
 
 
 def rec(prompt: str, command: str, minutes: int = 0) -> HistoryRecord:
@@ -87,8 +89,7 @@ def test_empty_array_gives_an_empty_list(tmp_path: Path) -> None:
 
 def test_entries_are_listed_newest_first(tmp_path: Path) -> None:
     older, middle, newest = rec("a", "ls", 0), rec("b", "pwd", 10), rec("c", "df", 20)
-
-    service = service_with(tmp_path, [middle, newest, older])
+    service = service_with(tmp_path, [middle, newest, older])  # file order is shuffled
     assert [r.history_id for r in service.list_entries()] == [
         newest.history_id,
         middle.history_id,
@@ -134,6 +135,7 @@ def test_search_matches_prompt_and_command(tmp_path: Path) -> None:
 def test_accents_and_case_are_ignored_in_both_directions(
     tmp_path: Path, query: str
 ) -> None:
+    # the stored prompt is "tim thu muc lon nhat" (no accents)
     assert "tim thu muc lon nhat" in prompts(
         fixture_service(tmp_path).search_entries(query)
     )
@@ -161,7 +163,7 @@ def test_every_query_word_must_match(tmp_path: Path) -> None:
 def test_query_with_regex_or_odd_characters_is_just_text(tmp_path: Path) -> None:
     service = service_with(tmp_path, [rec("tìm (a+b) [x]", "grep -r 'a.*b' .")])
     for query in ("(", "[x]", "a+b", "\\", ".*", "'", "🙂"):
-        service.search_entries(query)
+        service.search_entries(query)  # must not raise
     assert len(service.search_entries("(a+b)")) == 1
     assert service.search_entries("zz(") == []
 
@@ -169,9 +171,9 @@ def test_query_with_regex_or_odd_characters_is_just_text(tmp_path: Path) -> None
 # -------------------------------------------------------------------- typos
 def test_a_swapped_letter_in_a_longer_word_still_matches(tmp_path: Path) -> None:
     service = service_with(tmp_path, [rec("chạy container", "docker ps")])
-    assert len(service.search_entries("dokcer")) == 1
-    assert len(service.search_entries("dockr")) == 1
-    assert len(service.search_entries("dockker")) == 1
+    assert len(service.search_entries("dokcer")) == 1  # transposition
+    assert len(service.search_entries("dockr")) == 1  # missing letter
+    assert len(service.search_entries("dockker")) == 1  # extra letter
 
 
 def test_short_words_do_not_get_typo_tolerance(tmp_path: Path) -> None:
@@ -193,8 +195,8 @@ def test_unrelated_words_are_not_matched_by_typo_tolerance(tmp_path: Path) -> No
 
 # ------------------------------------------------------------------ ranking
 def test_results_are_ranked_by_relevance_then_newest(tmp_path: Path) -> None:
-    typo = rec("a", "dokcer ps", 30)
-    mid_word = rec("b", "nodocker run", 20)
+    typo = rec("a", "dokcer ps", 30)  # newest but only a typo match
+    mid_word = rec("b", "nodocker run", 20)  # substring inside a word
     word_start_old = rec("c", "docker ps", 0)
     word_start_new = rec("d", "docker run", 10)
     service = service_with(tmp_path, [typo, mid_word, word_start_old, word_start_new])
@@ -228,7 +230,7 @@ def test_get_entry_returns_the_full_detail_for_reload(tmp_path: Path) -> None:
     assert detail.stderr is not None
     assert detail.exit_code == 2
     assert detail.context.working_directory
-    assert "\n" not in detail.command
+    assert "\n" not in detail.command  # safe to hand to prepare_existing_command
     assert detail.prompt
 
 
@@ -273,7 +275,7 @@ def test_a_failed_read_is_not_cached(tmp_path: Path) -> None:
     service = HistoryService(HistoryStore(JsonStore(), path))
     with pytest.raises(StorageReadError):
         service.list_entries()
-    path.write_text("[]", encoding="utf-8")
+    path.write_text("[]", encoding="utf-8")  # the user repairs the file
     assert service.list_entries() == []
 
 
@@ -281,9 +283,9 @@ def test_a_failed_read_is_not_cached(tmp_path: Path) -> None:
 class CountingStore(HistoryStore):
     loads = 0
 
-    def load(self) -> list[HistoryRecord]:
+    def load_snapshot(self) -> list[HistoryRecord]:
         type(self).loads += 1
-        return super().load()
+        return super().load_snapshot()
 
 
 def test_unchanged_file_is_read_once_while_the_user_types(tmp_path: Path) -> None:
@@ -319,7 +321,7 @@ def test_fifo_eviction_is_visible_to_the_service(tmp_path: Path) -> None:
     records = [rec(f"p{i}", f"echo {i}", i) for i in range(3)]
     for record in records:
         store.append(record)
-        service.list_entries()
+        service.list_entries()  # populate the cache between writes
     assert [r.history_id for r in service.list_entries()] == [
         records[2].history_id,
         records[1].history_id,
@@ -334,12 +336,12 @@ def test_search_stays_fast_at_the_fifo_limit(tmp_path: Path) -> None:
         for i in range(1000)
     ]
     service = service_with(tmp_path, records)
-    service.list_entries()
+    service.list_entries()  # warm the cache
     started = time.perf_counter()
     for query in ("liet ke tep", "grep error99", "kernl pnaic", "khong co gi"):
         service.search_entries(query)
     per_search = (time.perf_counter() - started) / 4
-    assert per_search < 0.5
+    assert per_search < 0.5  # generous bound; typically a few tens of ms
 
 
 # ------------------------------------------------------------ fuzzy helpers
@@ -366,8 +368,104 @@ def test_edit_distance_within(a: str, b: str, limit: int, expected: int | None) 
 
 def test_score_requires_every_token_and_orders_match_kinds() -> None:
     hay = make_haystack("tìm tệp log", "sudo find /var/log")
-    assert score(query_tokens("log"), hay) == 1.0
-    assert score(query_tokens("udo"), hay) == 0.9
-    assert score(query_tokens("sudoo"), hay) == 0.6
+    assert score(query_tokens("log"), hay) == 1.0  # word start
+    assert score(query_tokens("udo"), hay) == 0.9  # inside a word
+    assert score(query_tokens("sudoo"), hay) == 0.6  # one typo
     assert score(query_tokens("log nothing"), hay) == 0.0
     assert score((), hay) == 0.0
+
+
+# ------------------------------------------------- review fixes (PR #50 review)
+class FirstWriteRacesTheRead(JsonStore):
+    """Runs ``hook`` right after a read found no file (the reviewer's interleaving).
+
+    ``load_existing`` is the read-only path; ``_initialise`` is where the old code
+    created ``[]`` for a missing file, so the hook fires on either path.
+    """
+
+    def __init__(self, hook: object) -> None:
+        super().__init__()
+        self._hook = hook
+
+    def _fire(self) -> None:
+        hook, self._hook = self._hook, None
+        if callable(hook):
+            hook()
+
+    def load_existing(self, path, *, validate=None):  # type: ignore[no-untyped-def]
+        result = super().load_existing(path, validate=validate)
+        if result is None:
+            self._fire()
+        return result
+
+    def _initialise(self, path, default_factory, validate):  # type: ignore[no-untyped-def]
+        self._fire()
+        return super()._initialise(path, default_factory, validate)
+
+
+def test_reading_a_missing_history_never_creates_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "history.json"
+    service = HistoryService(HistoryStore(JsonStore(), path))
+    assert service.list_entries() == []
+    assert service.search_entries("ls") == []
+    assert service.get_entry("x") is None
+    assert not path.exists()
+
+
+def test_first_read_racing_the_first_write_does_not_erase_the_entry(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "history.json"
+    writer = HistoryStore(JsonStore(), path)
+    first = rec("list files", "ls -la")
+    service = HistoryService(
+        HistoryStore(FirstWriteRacesTheRead(lambda: writer.append(first)), path)
+    )
+
+    assert service.list_entries() == []  # the snapshot predates the write
+    assert [r.history_id for r in HistoryStore(JsonStore(), path).load()] == [
+        first.history_id
+    ]
+    assert [r.history_id for r in service.list_entries()] == [first.history_id]
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user",
+)
+def test_revoked_read_permission_is_not_masked_by_the_cache(tmp_path: Path) -> None:
+    service = fixture_service(tmp_path)
+    path = tmp_path / "history.json"
+    assert service.list_entries()  # now cached
+    path.chmod(0o000)
+    try:
+        with pytest.raises(StorageReadError) as raised:
+            service.list_entries()
+        assert raised.value.code == StorageErrorCode.PERMISSION_DENIED
+        with pytest.raises(StorageReadError):
+            service.get_entry("x")
+    finally:
+        path.chmod(0o600)
+    assert service.list_entries()  # readable again, loaded afresh
+
+
+def test_the_cache_signature_changes_with_the_file_mode(tmp_path: Path) -> None:
+    service = fixture_service(tmp_path)
+    path = tmp_path / "history.json"
+    before = service._current_signature()
+    path.chmod(0o640 if os.name != "nt" else 0o444)
+    after = service._current_signature()
+    assert before != after
+
+
+def test_a_word_boundary_occurrence_beats_an_earlier_mid_word_one() -> None:
+    assert score_token("docker", make_haystack("nodocker docker")) == 1.0
+    assert score_token("docker", make_haystack("nodocker")) < 1.0
+    assert score_token("docker", make_haystack("docker nodocker")) == 1.0
+
+
+def test_search_ranks_the_strongest_occurrence_not_the_first(tmp_path: Path) -> None:
+    strong_old = rec("old", "nodocker docker", 0)  # second hit starts a word
+    weak_new = rec("new", "nodocker run", 10)  # only a mid-word hit
+    service = service_with(tmp_path, [strong_old, weak_new])
+    assert [r.prompt for r in service.search_entries("docker")] == ["old", "new"]

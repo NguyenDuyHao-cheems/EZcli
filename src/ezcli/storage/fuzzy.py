@@ -1,4 +1,12 @@
-"""Dependency-free fuzzy matching for history search."""
+"""Dependency-free fuzzy matching for history search (PA01 FR-10, PA04 TC-06).
+
+* Case and accent insensitive in both directions: ``tim thu muc`` finds
+  ``Tìm thư mục`` and ``dia`` finds ``đĩa``.
+* Every query word must match (AND). A word matches when it is a substring of the
+  text, or, for words of 4+ characters, when it is within 1-2 typos of a word of the
+  text (transpositions count as one typo).
+* Scores rank results: a word-start hit beats a mid-word hit, which beats a typo.
+"""
 
 from __future__ import annotations
 
@@ -76,8 +84,13 @@ def score_token(token: str, hay: Haystack) -> float:
     """0.0 when ``token`` does not match, otherwise a score in (0, 1]."""
     position = hay.text.find(token)
     if position >= 0:
-        at_word_start = position == 0 or not hay.text[position - 1].isalnum()
-        return SCORE_WORD_START if at_word_start else SCORE_SUBSTRING
+        # Score the strongest occurrence: ``docker`` in ``nodocker docker`` starts a
+        # word at its second hit, so it must not be ranked as a mid-word match.
+        while position >= 0:
+            if position == 0 or not hay.text[position - 1].isalnum():
+                return SCORE_WORD_START
+            position = hay.text.find(token, position + 1)
+        return SCORE_SUBSTRING
     limit = _typo_limit(token)
     if limit == 0:
         return 0.0

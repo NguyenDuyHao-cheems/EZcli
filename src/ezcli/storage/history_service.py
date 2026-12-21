@@ -1,6 +1,8 @@
-"""History service .
+"""History service for UC02 (ui_contract.md §3.2, storage_contract.md §13).
+
 Read-only: lists, searches and looks up entries of ``history.json``. It never
-writes, so a corrupt file is reported (``StorageError``) and left untouched.
+writes or creates the file (a missing file is an empty history), so a corrupt file
+is reported (``StorageError``) and left untouched.
 """
 
 from __future__ import annotations
@@ -20,10 +22,20 @@ class _Indexed:
     haystack: Haystack
 
 
-type _Signature = tuple[int, int, int]
+type _Signature = tuple[int, int, int, int, int]
 
 
 class HistoryService:
+    """Newest-first listing, fuzzy search and detail lookup for the History screen.
+
+    Entries are the PA03 ``HistoryRecord``
+    because the detail view needs ``history_id``, ``stdout``, ``stderr`` and the
+    working directory.
+
+    The parsed and pre-folded entries are cached and reused while ``history.json``
+    is unchanged, so filtering while the user types does not re-read the file.
+    """
+
     def __init__(self, store: HistoryStore) -> None:
         self._store = store
         self._lock = threading.Lock()
@@ -51,6 +63,7 @@ class HistoryService:
         scored = [(score(tokens, item.haystack), item) for item in snapshot]
         hits = [(value, item) for value, item in scored if value > 0.0]
         if ranked:
+            # ``sorted`` is stable, so equal scores keep the newest-first order
             hits = sorted(hits, key=lambda pair: -pair[0])
         return [item.record for _, item in hits]
 
@@ -65,14 +78,23 @@ class HistoryService:
             stat = Path(self._store.path).stat()
         except OSError:
             return None
-        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        # ctime and mode change on chmod/chown, so a revoked permission invalidates the
+        # snapshot and the next call surfaces the storage layer's StorageError.
+        return (
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_mode,
+            stat.st_size,
+            stat.st_ino,
+        )
 
     def _snapshot(self) -> list[_Indexed]:
         with self._lock:
             before = self._current_signature()
             if before is not None and before == self._signature:
                 return self._indexed
-            records = self._store.load()
+            records = self._store.load_snapshot()  # raises StorageError; never writes
+            # newest first by recorded time; for equal times, the later write wins
             ordered = sorted(
                 enumerate(records),
                 key=lambda pair: (pair[1].timestamp, pair[0]),
@@ -86,6 +108,7 @@ class HistoryService:
                 for _, record in ordered
             ]
             self._by_id = {record.history_id: record for record in records}
+            # A missing file has no signature and is therefore never cached.
             self._signature = before
             return self._indexed
 
