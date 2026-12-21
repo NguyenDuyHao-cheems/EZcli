@@ -78,6 +78,33 @@ def test_invalid_bash_command_is_not_persisted(tmp_path: Path) -> None:
     assert not path.exists()
 
 
+def test_invalid_bash_update_does_not_change_existing_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "aliases.json"
+    original = service_for(path).create_alias("findpy", "find . -name '*.py'")
+    service = AliasService(AliasStore(path))
+    before = path.read_bytes()
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=2,
+            stderr="bash: syntax error",
+        ),
+    )
+
+    with pytest.raises(AliasValidationError) as info:
+        service.update_alias(original.alias_id, command="if then")
+
+    assert info.value.code == "INVALID_ALIAS_COMMAND"
+    assert path.read_bytes() == before
+    unchanged = service.get_alias("findpy")
+    assert unchanged is not None
+    assert unchanged.command == "find . -name '*.py'"
+
+
 def test_confirmed_create_overwrite_keeps_identity_and_creation_time(
     tmp_path: Path,
 ) -> None:
@@ -215,15 +242,34 @@ def test_invalid_bash_syntax_raises_validation_error(
     assert "syntax error" in str(info.value)
 
 
-def test_missing_bash_is_reported(
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (FileNotFoundError(), "BASH_UNAVAILABLE"),
+        (subprocess.TimeoutExpired(cmd="bash", timeout=5), "BASH_VALIDATION_TIMEOUT"),
+    ],
+)
+def test_bash_validation_failure_does_not_update_existing_alias(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    expected_code: str,
 ) -> None:
-    def missing_bash(*_args: object, **_kwargs: object) -> None:
-        raise FileNotFoundError
+    path = tmp_path / "aliases.json"
+    original = service_for(path).create_alias("findpy", "find . -name '*.py'")
+    service = AliasService(AliasStore(path))
+    before = path.read_bytes()
 
-    monkeypatch.setattr(subprocess, "run", missing_bash)
+    def fail_run(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
 
     with pytest.raises(AliasValidationError) as info:
-        validate_bash_syntax("echo ok")
+        service.update_alias(original.alias_id, command="echo updated")
 
-    assert info.value.code == "BASH_UNAVAILABLE"
+    assert info.value.code == expected_code
+    assert path.read_bytes() == before
+    unchanged = service.get_alias("findpy")
+    assert unchanged is not None
+    assert unchanged.command == "find . -name '*.py'"
