@@ -127,7 +127,7 @@ Quy trình xử lý chính gồm 6 bước:
 
 Sơ đồ use case tổng thể của EZcli trên nền tảng Linux và Bash, sử dụng Ollama cục bộ:
 
-![Sơ đồ Use Case tổng thể hệ thống EZcli](EZcli_uc_tongthe.svg)
+![Sơ đồ Use Case tổng thể hệ thống EZcli](UC-tong-the.png)
 
 #### Danh sách tác nhân
 
@@ -228,15 +228,11 @@ Các quan hệ `extend` trên sơ đồ được giải thích chi tiết theo b
 
 Màn hình giao diện TUI khởi đầu phiên làm việc hiển thị đường dẫn thư mục hiện tại trên môi trường WSL/Linux, cung cấp khung nhập liệu cùng các phím tắt điều hướng nhằm tiếp nhận mô tả tác vụ từ người dùng để hệ thống xử lý và chuyển đổi thành câu lệnh Bash tương ứng.
 
-![Màn hình giao diện nhập câu lệnh](TUI_screenshot/Giao_dien_nhap_lenh.png)
-
 ---
 
 ### 5.2. Màn hình gợi ý lệnh hệ thống
 
 Màn hình menu tự động gợi ý xuất hiện khi người dùng gõ ký tự `/` tại ô nhập liệu, hiển thị danh sách các lệnh hệ thống có sẵn như `/history` kèm mô tả chức năng ngắn gọn nhằm giúp người dùng nhanh chóng truy cập các tiện ích quản lý mà không cần ghi nhớ chính xác cú pháp.
-
-![Màn hình gợi ý slash command](TUI_screenshot/slash_command.png)
 
 ---
 
@@ -244,15 +240,11 @@ Màn hình menu tự động gợi ý xuất hiện khi người dùng gõ ký t
 
 Màn hình rà soát lệnh hoàn tất quá trình phân tích và được bộ lọc kiểm tra an toàn đánh giá ở mức an toàn, hiển thị rõ câu lệnh Bash được sinh ra `ls` với định dạng màu xanh lá giúp người dùng nhận biết câu lệnh có an toàn không trước khi quyết định thực thi.
 
-![Hiển thị câu lệnh an toàn (SAFE)](TUI_screenshot/Hien_thi_lenh_SAFE.png)
-
 ---
 
 ### 5.4. Màn hình cảnh báo lệnh rủi ro
 
 Màn hình phản hồi khi hệ thống phát hiện câu lệnh có khả năng tác động đến cấu trúc hệ thống hoặc tệp tin, hiển thị câu lệnh `sudo apt update && sudo apt upgrade -y` bằng màu vàng để cảnh báo trước cho người dùng phải thận trọng nhưng vẫn cho phép tiếp tục thực thi.
-
-![Hiển thị câu lệnh có rủi ro (WARNING)](TUI_screenshot/Hien_thi_lenh_WARNING.png)
 
 ---
 
@@ -260,17 +252,11 @@ Màn hình phản hồi khi hệ thống phát hiện câu lệnh có khả năn
 
 Đối với các yêu cầu tạo ra câu lệnh có khả năng phá hỏng hệ thống hoặc xóa dữ liệu nghiêm trọng, bộ kiểm tra an toàn sẽ gắn nhãn rủi ro cao và cảnh báo cho người dùng. Màn hình sẽ hiển thị câu lệnh `rm -rf *` được tô màu đỏ.
 
-![Hiển thị câu lệnh nguy hiểm bị chặn (BLOCKED)](TUI_screenshot/Hien_thi_lenh_BLOCKED.png)
-
 Khi người dùng chạy câu lệnh đã bị đánh dấu nguy hiểm, màn hình sẽ hiển thị cảnh báo rõ ràng `Lệnh bị chặn và không thể thực thi` và từ chối thực thi lệnh nhằm ngăn chặn tuyệt đối các thao tác phá hoại và bảo đảm an toàn cho hệ thống.
-
-### ![Giao diện chặn thực thi câu lệnh](TUI_screenshot/Chan_lenh.png)
 
 ### 5.6. Màn hình giải thích chi tiết cú pháp câu lệnh
 
 Màn hình phân tích chi tiết lệnh khi người dùng chọn tùy chọn tìm hiểu thêm `([D]escribe)`, cung cấp bản giải thích tiếng Việt rõ ràng về ý nghĩa lệnh, các tham số đi kèm cùng ví dụ minh họa thực tế nhằm hỗ trợ người dùng hiểu rõ bản chất câu lệnh thay vì thực thi thụ động.
-
-![Giao diện giải thích câu lệnh chi tiết](TUI_screenshot/Giai_thich_lenh.png)
 
 ---
 
@@ -278,20 +264,14 @@ Màn hình phân tích chi tiết lệnh khi người dùng chọn tùy chọn t
 
 Lịch sử thao tác của người dùng được gọi qua lệnh hệ thống `/history`, liệt kê danh sách các mốc thời gian, câu lệnh đã chạy, mức an toàn và mã thoát của các phiên làm việc trước giúp người dùng dễ dàng tra cứu, kiểm tra lại trạng thái hoặc tái sử dụng nhanh chóng các câu lệnh cũ.
 
-![Giao diện xem lịch sử thao tác](TUI_screenshot/Man_hinh_History.png)
-
 ---
 
 ### 5.8. Màn hình xác nhận trước khi thực thi câu lệnh
 
 Hộp thoại kiểm soát bước đệm trước khi tiến hành chuyển lệnh xuống tiến trình con của hệ điều hành, đưa ra câu hỏi xác nhận "Bạn có chắc muốn thực thi lệnh này?" kèm tên lệnh (ls) và mức an toàn nhằm đảm bảo nguyên tắc kiểm soát thủ công tuyệt đối trước khi chạy.
 
-![Giao diện xác nhận thực thi câu lệnh](TUI_screenshot/Man_hinh_xac_thuc.png)
-
 ---
 
 ### 5.9. Màn hình hiển thị kết quả thực thi câu lệnh
 
 Màn hình hiển thị kết quả thực thi phản hồi sau khi lệnh Bash hoàn thành tiến trình chạy trên hệ thống, cung cấp thông tin trạng thái, mã thoát cùng kết quả mà câu lệnh đã thực thi như danh sách tệp tin và tự động lưu vào tệp lịch sử cục bộ.
-
-![Giao diện hiển thị kết quả thực thi](TUI_screenshot/Ket_qua_thuc_thi.png)
