@@ -140,9 +140,42 @@ class AliasError(Exception):
 class AliasValidationError(AliasError):
     """Raised when an alias name or command violates BR-05."""
 
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
+    _MESSAGES: Final = {
+        "EMPTY_ALIAS_NAME": "Tên alias không được để trống.",
+        "INVALID_ALIAS_NAME": (
+            "Tên alias chỉ được chứa chữ, số, _ hoặc - (tối đa 50 ký tự)."
+        ),
+        "RESERVED_COMMAND_NAME": "Tên alias trùng với lệnh hệ thống.",
+        "EMPTY_ALIAS_COMMAND": "Câu lệnh alias không được để trống.",
+        "INVALID_ALIAS_COMMAND": "Cú pháp câu lệnh Bash không hợp lệ.",
+        "BASH_UNAVAILABLE": "Không tìm thấy Bash để kiểm tra cú pháp câu lệnh.",
+        "BASH_VALIDATION_TIMEOUT": "Kiểm tra cú pháp câu lệnh Bash đã quá thời gian.",
+    }
+
+    def __init__(self, code: str, detail: str | None = None) -> None:
+        message = self._MESSAGES.get(code, code)
+        if detail:
+            message = f"{message} {detail}"
+        super().__init__(message)
         self.code = code
+
+
+class AliasAlreadyExistsError(AliasError):
+    """Raised when a duplicate alias requires explicit overwrite confirmation."""
+
+    def __init__(self, alias_name: str) -> None:
+        super().__init__(
+            "Tên alias này đã tồn tại. Bạn có muốn ghi đè lên câu lệnh cũ không?"
+        )
+        self.alias_name = alias_name
+
+
+class AliasNotFoundError(AliasError):
+    """Raised when an alias requested for update or deletion does not exist."""
+
+    def __init__(self, alias_id: str) -> None:
+        super().__init__(f"Không tìm thấy alias có ID {alias_id}.")
+        self.alias_id = alias_id
 
 
 def alias_to_dict(alias: CommandAlias) -> dict[str, JsonValue]:
@@ -369,6 +402,13 @@ class AliasStore:
     def _validate_aliases(self, data: JsonValue) -> None:
         validate_aliases(data, is_system_command=self._is_system_command)
 
+    def validate_name(self, alias_name: str, command: str | None = None) -> str:
+        return validate_alias_name(
+            alias_name,
+            command,
+            is_system_command=self._is_system_command,
+        )
+
     def _history_ids(self) -> set[str]:
         if not self._history_path.exists():
             return set()
@@ -395,6 +435,60 @@ class AliasStore:
             self._validate_new_aliases(updated)
             self._write_aliases(updated)
         return alias
+
+    def insert_if_absent(self, alias: CommandAlias) -> bool:
+        self._validate_new_aliases([alias])
+        with self._locked():
+            aliases = self._read_aliases()
+            if any(item.alias_name == alias.alias_name for item in aliases):
+                return False
+            repaired = self._repair_sources(
+                aliases,
+                self._missing_history_ids(aliases),
+            )
+            updated = [*repaired, alias]
+            self._validate_new_aliases(updated)
+            self._write_aliases(updated)
+            return True
+
+    def upsert_preserving_identity(self, alias: CommandAlias) -> CommandAlias:
+        self._validate_new_aliases([alias])
+        with self._locked():
+            aliases = self._read_aliases()
+            updated = self._repair_sources(
+                aliases,
+                self._missing_history_ids(aliases),
+            )
+            saved = alias
+            for index, existing in enumerate(updated):
+                if existing.alias_name == alias.alias_name:
+                    saved = replace(
+                        alias,
+                        alias_id=existing.alias_id,
+                        created_at=existing.created_at,
+                    )
+                    updated[index] = saved
+                    break
+            else:
+                updated.append(alias)
+            self._validate_new_aliases(updated)
+            self._write_aliases(updated)
+        return saved
+
+    def mutate_aliases(
+        self,
+        mutation: Callable[[list[CommandAlias]], list[CommandAlias]],
+    ) -> list[CommandAlias]:
+        with self._locked():
+            aliases = self._read_aliases()
+            repaired = self._repair_sources(
+                aliases,
+                self._missing_history_ids(aliases),
+            )
+            updated = mutation(repaired)
+            self._validate_new_aliases(updated)
+            self._write_aliases(updated)
+            return updated
 
     def delete(self, alias_name: str) -> bool:
         with self._locked():
