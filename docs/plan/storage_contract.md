@@ -55,7 +55,7 @@ Giữ đúng chỗ PA03 viết "phải/chỉ":
 
 Dữ liệu không hợp lệ thì không chạm vào đĩa.
 
-**Read-modify-write.** `JsonStore.update(path, fn, default_factory=..., validate=...)` (đọc → áp `fn` → validate → ghi); `fn` phải **trả về** giá trị mới và có thể ném `SchemaViolation` để từ chối (được đổi thành `StorageValidationError`). **[đề xuất]** D5 vẫn mở với `JsonStore.update()`. Riêng `AliasStore` khóa thư mục chứa tệp alias bằng `flock` trên Linux để tuần tự hóa thao tác ghi. Khi tự sửa tham chiếu, store đọc lại dữ liệu dưới khóa trước khi ghi để giữ các cập nhật đồng thời.
+**Read-modify-write.** `JsonStore.update(path, fn, default_factory=..., validate=...)` (đọc → áp `fn` → validate → ghi); `fn` phải **trả về** giá trị mới và có thể ném `SchemaViolation` để từ chối (được đổi thành `StorageValidationError`). **[đề xuất]** Chưa có khóa tiến trình (D5 chưa chốt): hai phiên cùng ghi là last-write-wins.
 
 ### 3.1 FK liên tệp
 
@@ -92,7 +92,7 @@ Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 by
 | `E_FK_MISSING` | Khóa ngoại không tồn tại | Giữ nguyên |
 | `E_PERMISSION_DENIED` | Thiếu quyền đọc/ghi (`PermissionError`) | Giữ nguyên |
 | `E_IO` | Lỗi I/O khác (đầy đĩa, mất thư mục) | Giữ nguyên; xóa tệp tạm |
-| `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất hoặc bước kiểm tra trước ghi phát hiện nội dung hỏng | Giữ nguyên (D4) |
+| `E_WRITE_BLOCKED_CORRUPT` | Ghi vào tệp mà lần đọc gần nhất báo hỏng | Giữ nguyên (D4) |
 
 **Lớp ngoại lệ (HA-02).** Mọi lớp kế thừa `StorageError(code, path, detail)`; TUI chỉ cần bắt `StorageError`, store nào cần phân biệt thì bắt lớp con:
 
@@ -104,10 +104,9 @@ Chỉ tạo khi tệp **không tồn tại**. Tệp tồn tại mà rỗng (0 by
 
 Tên `StorageReadError`/`StorageWriteError` khớp đề xuất trong `safety_alias_contract.md` §4.4; `StorageError` khớp `ui_contract.md`. Hành vi đã chốt trong code:
 
-- `write()` kiểm tra nội dung tệp hiện có trước khi thay thế, kể cả với một `JsonStore` instance mới; nếu JSON/schema hỏng thì ném `E_WRITE_BLOCKED_CORRUPT` và giữ nguyên tệp. `update()` luôn đọc lại tệp trước, nên báo đúng lỗi đọc gốc (nhiều thông tin hơn).
-- Kết quả kiểm tra trước đó chỉ được tái sử dụng nếu byte trên đĩa và validator chưa đổi; history dùng cùng validator migration-aware khi đọc và ghi.
+- `E_WRITE_BLOCKED_CORRUPT` chỉ phát sinh khi gọi `write()` trực tiếp sau một lần đọc báo hỏng. `update()` luôn đọc lại tệp trước, nên báo lại đúng lỗi đọc gốc (nhiều thông tin hơn).
 - Chỉ lỗi **nội dung** (malformed, shape, schema, trùng, FK) mới chặn ghi. Lỗi I/O hoặc quyền khi đọc là tạm thời và không khóa tệp.
-- Khi người dùng sửa tệp tay, lần đọc hoặc kiểm tra trước ghi thành công sẽ gỡ chặn ghi.
+- Khi người dùng sửa tệp tay và lần đọc kế tiếp thành công, việc chặn ghi được gỡ.
 - Đọc chấp nhận BOM UTF-8 (Notepad trên Windows hay thêm); ghi không bao giờ thêm BOM. `NaN`/`Infinity` bị coi là JSON hỏng khi đọc và bị từ chối khi ghi.
 - Tệp được ghi ở dạng nhị phân với `\n`, nên không bị đổi thành CRLF trên Windows.
 
@@ -206,7 +205,7 @@ Module `ezcli/storage/history_store.py`. `format_timestamp` được chuyển sa
 Hành vi đã chốt trong code:
 
 - **FIFO.** Giới hạn lấy từ `max_entries()` (thường là `config.max_history_entries`), kẹp trong 1..1000. Vượt giới hạn thì bỏ phần đầu mảng trong **cùng** lần ghi.
-- **D11.** Sau khi ghi history thành công, store gọi `on_evicted(ids)` với các `history_id` vừa bị loại; HAO-04 nối callback này tới `AliasStore.clear_source_history`. Callback ném `StorageError` thì `append` vẫn thành công (không báo lỗi giả gây ghi trùng), các id được giữ trong `pending_evicted` và gửi lại ở lần `append` kế tiếp. Ngoài callback, `AliasStore.load()` tự đặt `source_history_id` bị treo thành `null` và ghi sửa chữa nguyên tử; `save()` từ chối FK không tồn tại. History không đọc được thì lỗi được truyền lên và alias không bị sửa.
+- **D11 (đã triển khai phía history).** Sau khi ghi history thành công, store gọi `on_evicted(ids)` với các `history_id` vừa bị loại; HAO-04 nối callback này tới `AliasStore.clear_source_history`. Callback ném `StorageError` thì `append` vẫn thành công (không báo lỗi giả gây ghi trùng), các id được giữ trong `pending_evicted` và gửi lại ở lần `append` kế tiếp. Phần "alias tự sửa tham chiếu treo khi đọc" thuộc `AliasStore` (HANH-03), chưa có.
 - **FK.** Chỉ kiểm khi ghi (`append`) và khi gọi `check_integrity()`; đọc thường không kiểm FK. Bỏ qua nếu không truyền provider.
 - **Migration.** Lần `append` đầu tiên lên tệp cần migrate sao chép tệp gốc thành `history.json.pre-migration` (một lần, không ghi đè) rồi mới ghi. Trường lạ được giữ. Thiếu trường bắt buộc không-null là `E_SCHEMA_INVALID`, tệp không đổi.
 - **Strict theo tệp (D6).** Một bản ghi hỏng làm cả tệp báo lỗi, kèm chỉ số bản ghi; ghi bị chặn như mọi tệp hỏng (§5).
@@ -222,3 +221,39 @@ Quy tắc ánh xạ trong `build_history_record` (đối chiếu `ExecutionResul
 - Mỗi rule khớp thành một `RuleMatchRecord` với `match_id` mới và `history_id` của bản ghi cha. `SafetyResult` hiện có chưa có `matched_rules` (mở rộng ở HANH-02), nên hàm nhận bất kỳ đối tượng có `rule_id`, `matched_text`, `evaluated_at`.
 - `recorded_at` phải lấy sau khi lệnh chạy xong (hoặc bị từ chối); nếu sớm hơn `evaluated_at` thì `append` báo `E_SCHEMA_INVALID`.
 - `blocked` mà không có rule khớp (ví dụ lệnh rỗng theo `safety_alias_contract.md` §3.3) bị từ chối ở schema. TUI bỏ qua đầu vào rỗng trước pipeline (TC-10) nên không được xảy ra; nếu xảy ra thì `append` ném lỗi thay vì ghi dữ liệu sai.
+
+## 12. Nối `HistoryStore` vào application và TUI
+
+Trước đây `application/__init__.py` và `tui/__init__.py` dùng `ezcli.history.HistoryStore` cũ, và TUI ghi cùng một kết quả hai lần: `service.record_outcome()` vào `~/.local/share/ezcli/history.json` rồi `history_store.save()` vào `.ezcli_history.json` (BUG-01). Đã nối lại như sau (patch `patches/wire_history_store.patch`):
+
+- `CommandService(llm_client, history_recorder)`: tạo `create_history_recorder()` mặc định; có `history_view` (`HistoryEntryView`) để `/history` đọc cùng nguồn.
+- `CommandService.record_outcome(prepared, result)` (chữ ký mới, thay cho `status`, `exit_code`): dựng **một** `HistoryRecord` PA03 từ `prepared.context` (snapshot lúc sinh lệnh), `prepared.generated` (prompt, command, explanation) và `ExecutionResult` (status, `result.safety`, stdout, stderr, exit code, thời lượng), rồi `append` đúng một lần. Gọi lần hai cho cùng yêu cầu không ghi gì (trả `None`). Thiếu `prepared.context` thì ném `ValueError`.
+- `EZcliApp(service=...)`: bỏ tham số và thuộc tính `history_store`, bỏ khối tự dựng `HistoryEntry` và `save()`. `_execute_in_background(request_id, prepared)` chỉ gọi `service.record_outcome(prepared, result)`; lỗi lưu vẫn hiện cảnh báo, không che output, và UI luôn về `IDLE`.
+- `/history` gọi `handle_history_command(service.history_view)`.
+- Hủy ở `ConfirmScreen` (`N`/`Esc`) vẫn **không** ghi lịch sử (PA04 TC-02).
+
+Hệ quả cần biết:
+
+- Lần ghi đầu tiên tạo `config.json` mặc định ở `~/.config/ezcli/` nếu chưa có (cần `config_id` cho bản ghi).
+- Thông báo lỗi lưu hiện nguyên `str(exc)` (ví dụ `E_JSON_MALFORMED: ...`); chuyển sang tiếng Việt là việc của lớp xử lý lỗi (D4).
+- Test hiện có cần đổi nếu dùng `EZcliApp(history_store=...)`, `CommandService(history_store=...)`, fake `record_outcome(prepared, status=..., exit_code=...)` hoặc `handle_history_command(HistoryStore(...))`. Tìm bằng `grep -rn "history_store\|record_outcome\|HistoryStore" tests`.
+- `.ezcli_history.json` không còn được ghi; nên xóa khỏi repo và thêm vào `.gitignore` (không nhập dữ liệu cũ, xem §6).
+
+**Phụ thuộc chưa có:**
+
+- **Lệnh bị chặn.** Hiện luồng TUI không gọi `record_outcome` khi bị chặn hoặc hủy (giữ nguyên hành vi cũ). Khi cần ghi lệnh `blocked`, PA03 yêu cầu đúng một rule khớp, mà bộ kiểm tra hiện tại chưa trả `matched_rules` (HANH-02); lúc đó `record()` sẽ ném `E_SCHEMA_INVALID`.
+- **`exit_code` khi failed không có mã thoát** (D2): mapping dùng `-1`.
+- **`context.captured_at` phải có múi giờ**, nếu không `append` ném `E_SCHEMA_INVALID`.
+
+## 13. Triển khai HA-04 (`HistoryService`)
+
+Module `ezcli/storage/history_service.py` (dịch vụ) và `ezcli/storage/fuzzy.py` (so khớp mờ, hàm thuần). Chữ ký theo `ui_contract.md` §3.2:
+
+| Phương thức | Hành vi |
+|---|---|
+| `list_entries()` | Mọi bản ghi, **mới nhất trước**; `[]` nếu tệp chưa có hoặc rỗng |
+| `search_entries(query, *, ranked=True)` | Tìm mờ theo `prompt` và `command`; `query` rỗng hoặc toàn khoảng trắng trả như `list_entries()`; không khớp trả `[]` |
+| `get_entry(history_id)` | Một bản ghi hoặc `None` |
+| `create_history_service(store=None, history_path=None)` | Dịch vụ trên cùng `history.json` mà `HistoryRecorder` ghi |
+
+**Kiểu trả về là `HistoryRecord`, không phải `HistoryEntry` của domain.** `ui_contract.md` viết `HistoryEntry`, nhưng lớp domain chỉ có 6 trường (không có `history_id`, `stdout`, `stderr`, `working_directory`) mà `get_entry` và khung chi tiết cần. `HistoryRecord` là thực thể PA03 đầy đủ. Cần Dương xác nhận (và sửa chữ trong `ui_contract.md`). Nếu có chỗ chỉ cần 6 trường thì dùng `record_to_entry`.

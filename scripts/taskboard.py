@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """GitHub Issues are canonical; optional Projects is a synchronized view."""
+
 from __future__ import annotations
 
 import argparse
@@ -64,8 +65,9 @@ def dependencies(issue: dict[str, Any]) -> list[int]:
 
 def all_tasks() -> list[dict[str, Any]]:
     raw = gh(
-        "api", "--paginate",
-        f"repos/{REPO}/issues?state=all&labels=ezcli-task&per_page=100"
+        "api",
+        "--paginate",
+        f"repos/{REPO}/issues?state=all&labels=ezcli-task&per_page=100",
     )
     # Older gh releases concatenate JSON pages instead of supporting --slurp.
     decoder = json.JSONDecoder()
@@ -99,16 +101,40 @@ def edit_status(
 def create_labels() -> None:
     for status, (name, color) in STATUS.items():
         gh(
-            "label", "create", PREFIX + status, "--repo", REPO, "--color", color,
-            "--description", name, "--force"
+            "label",
+            "create",
+            PREFIX + status,
+            "--repo",
+            REPO,
+            "--color",
+            color,
+            "--description",
+            name,
+            "--force",
         )
     gh(
-        "label", "create", DEPENDENCY_LABEL, "--repo", REPO, "--color", "d93f0b",
-        "--description", "Waiting on task dependencies", "--force"
+        "label",
+        "create",
+        DEPENDENCY_LABEL,
+        "--repo",
+        REPO,
+        "--color",
+        "d93f0b",
+        "--description",
+        "Waiting on task dependencies",
+        "--force",
     )
     gh(
-        "label", "create", "ezcli-task", "--repo", REPO, "--color", "5319e7",
-        "--description", "Tracked implementation task", "--force"
+        "label",
+        "create",
+        "ezcli-task",
+        "--repo",
+        REPO,
+        "--color",
+        "5319e7",
+        "--description",
+        "Tracked implementation task",
+        "--force",
     )
 
 
@@ -164,13 +190,20 @@ def sync_project(issues: list[dict[str, Any]], number: int, *, setup: bool) -> N
     if setup:
         gh("project", "link", str(number), *owner, "--repo", REPO)
     fields = data(
-        "project", "field-list", str(number), *owner,
-        "--limit", "100", "--format", "json"
+        "project",
+        "field-list",
+        str(number),
+        *owner,
+        "--limit",
+        "100",
+        "--format",
+        "json",
     )["fields"]
     field_map = {field["name"]: field for field in fields}
     for name, kind, extra in (
         (
-            "Task status", "SINGLE_SELECT",
+            "Task status",
+            "SINGLE_SELECT",
             ["--single-select-options", ",".join(x[0] for x in STATUS.values())],
         ),
         ("Deadline", "DATE", []),
@@ -179,12 +212,27 @@ def sync_project(issues: list[dict[str, Any]], number: int, *, setup: bool) -> N
             if not setup:
                 raise SystemExit(f"Missing project field {name}; run setup-project.")
             data(
-                "project", "field-create", str(number), *owner, "--name", name,
-                "--data-type", kind, *extra, "--format", "json"
+                "project",
+                "field-create",
+                str(number),
+                *owner,
+                "--name",
+                name,
+                "--data-type",
+                kind,
+                *extra,
+                "--format",
+                "json",
             )
     fields = data(
-        "project", "field-list", str(number), *owner,
-        "--limit", "100", "--format", "json"
+        "project",
+        "field-list",
+        str(number),
+        *owner,
+        "--limit",
+        "100",
+        "--format",
+        "json",
     )["fields"]
     field_map = {field["name"]: field for field in fields}
     status_field = field_map["Task status"]
@@ -192,8 +240,14 @@ def sync_project(issues: list[dict[str, Any]], number: int, *, setup: bool) -> N
     if any(value[0] not in options for value in STATUS.values()):
         raise SystemExit("Task status field lacks required options.")
     items = data(
-        "project", "item-list", str(number), *owner,
-        "--limit", "500", "--format", "json"
+        "project",
+        "item-list",
+        str(number),
+        *owner,
+        "--limit",
+        "500",
+        "--format",
+        "json",
     )["items"]
     item_map = {(item.get("content") or {}).get("url"): item for item in items}
     for issue in issues:
@@ -201,16 +255,30 @@ def sync_project(issues: list[dict[str, Any]], number: int, *, setup: bool) -> N
         item = item_map.get(url)
         if item is None:
             item = data(
-                "project", "item-add", str(number), *owner, "--url", url,
-                "--format", "json"
+                "project",
+                "item-add",
+                str(number),
+                *owner,
+                "--url",
+                url,
+                "--format",
+                "json",
             )
         common = [
-            "project", "item-edit", "--id", item["id"], "--project-id", project["id"]
+            "project",
+            "item-edit",
+            "--id",
+            item["id"],
+            "--project-id",
+            project["id"],
         ]
         status = current(issue)
         gh(
-            *common, "--field-id", status_field["id"], "--single-select-option-id",
-            options[STATUS[status][0]]
+            *common,
+            "--field-id",
+            status_field["id"],
+            "--single-select-option-id",
+            options[STATUS[status][0]],
         )
         match = re.search(
             r"(?m)^- Deadline: (\d{2})/(\d{2})/(\d{4})", issue.get("body") or ""
@@ -265,8 +333,16 @@ def main() -> None:
             raise SystemExit("Unfinished dependencies. Review them before working.")
         # User-created labels may not yet exist in a new installation.
         gh(
-            "label", "create", PREFIX + args.status, "--repo", REPO, "--color",
-            STATUS[args.status][1], "--description", STATUS[args.status][0], "--force"
+            "label",
+            "create",
+            PREFIX + args.status,
+            "--repo",
+            REPO,
+            "--color",
+            STATUS[args.status][1],
+            "--description",
+            STATUS[args.status][0],
+            "--force",
         )
         edit_status(issue, args.status)
     elif args.command in ("setup-project", "sync-project"):
