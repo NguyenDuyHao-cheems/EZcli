@@ -261,3 +261,40 @@ def test_clear_source_history_clears_only_matching_aliases(tmp_path: Path) -> No
     aliases = store.load()
     assert aliases[0].source_history_id is None
     assert aliases[1].source_history_id is None
+
+
+def test_invalid_alias_does_not_create_history(tmp_path: Path) -> None:
+    history_path = tmp_path / "missing" / "history.json"
+    store = AliasStore(tmp_path / "aliases.json", history_path=history_path)
+    invalid = make_alias(
+        name="bad name", source_history_id="a3f1c8e2-4b7d-4e1a-9f32-112233445566"
+    )
+
+    with pytest.raises(StorageValidationError) as info:
+        store.save([invalid])
+
+    assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_alias_repair_keeps_concurrent_insert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "aliases.json"
+    history_path = tmp_path / "history.json"
+    write_valid_history(history_path)
+    reader = AliasStore(path, history_path=history_path)
+    writer = AliasStore(path, history_path=history_path)
+    old = make_alias(source_history_id="a3f1c8e2-4b7d-4e1a-9f32-112233445566")
+    new = make_alias(name="findtxt", alias_id="432664c7-3a5b-4d9a-a320-05a55d46ade8")
+    reader.save([old])
+
+    def history_ids() -> set[str]:
+        writer.save([old, new])
+        history_path.write_text("[]", encoding="utf-8")
+        return set()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader, "_history_ids", history_ids)
+        assert reader.load() == [make_alias(), new]
+    assert writer.load() == [make_alias(), new]

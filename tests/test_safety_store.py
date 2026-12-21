@@ -265,3 +265,17 @@ def test_store_rejects_invalid_rule_schema(
 
     assert exc_info.value.code is expected_code
     assert path.read_text(encoding="utf-8") == raw
+
+
+def test_save_validates_catalog_before_reading_history(tmp_path: Path) -> None:
+    history_path = tmp_path / "history.json"
+    history_path.write_text("[", encoding="utf-8")
+    path = tmp_path / "safety_rules.json"
+    store = SafetyRuleStore(path, history_path=history_path)
+
+    with pytest.raises(StorageValidationError) as info:
+        store.save([])
+
+    assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+    assert history_path.read_text(encoding="utf-8") == "["
+    assert not path.exists()

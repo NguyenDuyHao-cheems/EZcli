@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
+from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import Final
 
 from ezcli.domain.models import CommandAlias
-from ezcli.storage.errors import StorageErrorCode, StorageValidationError
+from ezcli.storage.errors import (
+    StorageErrorCode,
+    StorageValidationError,
+    StorageWriteError,
+)
 from ezcli.storage.history_store import HISTORY_FILENAME, HistoryStore
 from ezcli.storage.json_store import JsonStore, JsonValue
 from ezcli.storage.paths import storage_path
@@ -264,27 +271,64 @@ class AliasStore:
         self._json_store = json_store if json_store is not None else JsonStore()
         self._is_system_command = is_system_command
 
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        # The directory inode stays stable when JsonStore replaces aliases.json.
+        directory = self.path.parent
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError as exc:
+            raise StorageWriteError(
+                StorageErrorCode.PERMISSION_DENIED
+                if isinstance(exc, PermissionError)
+                else StorageErrorCode.IO,
+                self.path,
+                f"cannot open alias directory: {exc}",
+            ) from exc
+        try:
+            try:
+                flock(fd, LOCK_EX)
+            except OSError as exc:
+                raise StorageWriteError(
+                    StorageErrorCode.IO, self.path, f"cannot lock aliases: {exc}"
+                ) from exc
+            yield
+        finally:
+            os.close(fd)
+
     def load(self) -> list[CommandAlias]:
-        aliases = self._read_aliases()
+        with self._locked():
+            aliases = self._read_aliases()
+        missing_ids = self._missing_history_ids(aliases)
+        if not missing_ids:
+            return aliases
+
+        with self._locked():
+            current = self._read_aliases()
+            repaired = self._repair_sources(current, missing_ids)
+            if repaired != current:
+                self._write_aliases(repaired)
+            return repaired
+
+    @staticmethod
+    def _repair_sources(
+        aliases: Sequence[CommandAlias], missing_ids: set[str]
+    ) -> list[CommandAlias]:
+        return [
+            replace(alias, source_history_id=None)
+            if alias.source_history_id in missing_ids
+            else alias
+            for alias in aliases
+        ]
+
+    def _missing_history_ids(self, aliases: Sequence[CommandAlias]) -> set[str]:
         referenced_ids = {
             alias.source_history_id
             for alias in aliases
             if alias.source_history_id is not None
         }
-        if not referenced_ids:
-            return aliases
-
-        history_ids = self._history_ids()
-        repaired = [
-            replace(alias, source_history_id=None)
-            if alias.source_history_id is not None
-            and alias.source_history_id not in history_ids
-            else alias
-            for alias in aliases
-        ]
-        if repaired != aliases:
-            self._write_aliases(repaired)
-        return repaired
+        return referenced_ids - self._history_ids() if referenced_ids else set()
 
     def _read_aliases(self) -> list[CommandAlias]:
         raw = self._json_store.load(
@@ -296,21 +340,23 @@ class AliasStore:
         return [alias_from_dict(item) for item in raw if isinstance(item, dict)]
 
     def save(self, aliases: Sequence[CommandAlias]) -> None:
-        referenced_ids = {
-            alias.source_history_id
-            for alias in aliases
-            if alias.source_history_id is not None
-        }
-        if referenced_ids:
-            missing_ids = referenced_ids - self._history_ids()
-            if missing_ids:
-                raise StorageValidationError(
-                    StorageErrorCode.FK_MISSING,
-                    self.path,
-                    "aliases reference missing history entries: "
-                    + ", ".join(sorted(missing_ids)),
-                )
-        self._write_aliases(aliases)
+        self._validate_new_aliases(aliases)
+        with self._locked():
+            self._write_aliases(aliases)
+
+    def _validate_new_aliases(self, aliases: Sequence[CommandAlias]) -> None:
+        payload: list[JsonValue] = [alias_to_dict(alias) for alias in aliases]
+        self._json_store.validate_for_write(
+            self.path, payload, validate=self._validate_aliases
+        )
+        missing_ids = self._missing_history_ids(aliases)
+        if missing_ids:
+            raise StorageValidationError(
+                StorageErrorCode.FK_MISSING,
+                self.path,
+                "aliases reference missing history entries: "
+                + ", ".join(sorted(missing_ids)),
+            )
 
     def _write_aliases(self, aliases: Sequence[CommandAlias]) -> None:
         payload: list[JsonValue] = [alias_to_dict(alias) for alias in aliases]
@@ -324,6 +370,8 @@ class AliasStore:
         validate_aliases(data, is_system_command=self._is_system_command)
 
     def _history_ids(self) -> set[str]:
+        if not self._history_path.exists():
+            return set()
         history = HistoryStore(self._json_store, self._history_path)
         return {record.history_id for record in history.load()}
 
@@ -334,47 +382,35 @@ class AliasStore:
         return None
 
     def upsert(self, alias: CommandAlias) -> CommandAlias:
-        aliases = self.load()
-        replaced = False
-        updated: list[CommandAlias] = []
-        for existing in aliases:
-            if existing.alias_name == alias.alias_name:
-                updated.append(alias)
-                replaced = True
+        self._validate_new_aliases([alias])
+        with self._locked():
+            aliases = self._read_aliases()
+            updated = self._repair_sources(aliases, self._missing_history_ids(aliases))
+            for index, existing in enumerate(updated):
+                if existing.alias_name == alias.alias_name:
+                    updated[index] = alias
+                    break
             else:
-                updated.append(existing)
-        if not replaced:
-            updated.append(alias)
-        self.save(updated)
+                updated.append(alias)
+            self._validate_new_aliases(updated)
+            self._write_aliases(updated)
         return alias
 
     def delete(self, alias_name: str) -> bool:
-        aliases = self.load()
-        remaining = [alias for alias in aliases if alias.alias_name != alias_name]
-        if len(remaining) == len(aliases):
-            return False
-        self.save(remaining)
-        return True
+        with self._locked():
+            aliases = self._read_aliases()
+            repaired = self._repair_sources(aliases, self._missing_history_ids(aliases))
+            remaining = [alias for alias in repaired if alias.alias_name != alias_name]
+            if remaining != aliases:
+                self._write_aliases(remaining)
+            return len(remaining) != len(aliases)
 
     def clear_source_history(self, history_id: str) -> int:
-        aliases = self._read_aliases()
-        referenced_ids = {
-            alias.source_history_id
-            for alias in aliases
-            if alias.source_history_id is not None
-        }
-        history_ids = self._history_ids() if referenced_ids else set()
-        changed = sum(alias.source_history_id == history_id for alias in aliases)
-        updated = [
-            replace(alias, source_history_id=None)
-            if alias.source_history_id is not None
-            and (
-                alias.source_history_id == history_id
-                or alias.source_history_id not in history_ids
-            )
-            else alias
-            for alias in aliases
-        ]
-        if updated != aliases:
-            self._write_aliases(updated)
-        return changed
+        with self._locked():
+            aliases = self._read_aliases()
+            changed = sum(alias.source_history_id == history_id for alias in aliases)
+            missing_ids = self._missing_history_ids(aliases)
+            updated = self._repair_sources(aliases, missing_ids | {history_id})
+            if updated != aliases:
+                self._write_aliases(updated)
+            return changed

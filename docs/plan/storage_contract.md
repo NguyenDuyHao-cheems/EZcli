@@ -55,7 +55,7 @@ Giữ đúng chỗ PA03 viết "phải/chỉ":
 
 Dữ liệu không hợp lệ thì không chạm vào đĩa.
 
-**Read-modify-write.** `JsonStore.update(path, fn, default_factory=..., validate=...)` (đọc → áp `fn` → validate → ghi); `fn` phải **trả về** giá trị mới và có thể ném `SchemaViolation` để từ chối (được đổi thành `StorageValidationError`). **[đề xuất]** Chưa có khóa tiến trình (D5 chưa chốt): hai phiên cùng ghi là last-write-wins.
+**Read-modify-write.** `JsonStore.update(path, fn, default_factory=..., validate=...)` (đọc → áp `fn` → validate → ghi); `fn` phải **trả về** giá trị mới và có thể ném `SchemaViolation` để từ chối (được đổi thành `StorageValidationError`). **[đề xuất]** D5 vẫn mở với `JsonStore.update()`. Riêng `AliasStore` khóa thư mục chứa tệp alias bằng `flock` trên Linux để tuần tự hóa thao tác ghi. Khi tự sửa tham chiếu, store đọc lại dữ liệu dưới khóa trước khi ghi để giữ các cập nhật đồng thời.
 
 ### 3.1 FK liên tệp
 

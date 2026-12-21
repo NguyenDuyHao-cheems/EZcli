@@ -70,6 +70,10 @@ class SafetyRuleStore:
 
     def save(self, rules: Sequence[SafetyRule]) -> None:
         """Validate and atomically write safety rules to disk."""
+        payload: list[JsonValue] = [rule_to_dict(rule) for rule in rules]
+        self._json_store.validate_for_write(
+            self.path, payload, validate=validate_safety_rules
+        )
         referenced_ids = self._history_rule_ids()
         provided_ids = {rule.rule_id for rule in rules}
         missing_ids = referenced_ids - provided_ids
@@ -81,7 +85,6 @@ class SafetyRuleStore:
                 + ", ".join(sorted(missing_ids)),
             )
 
-        payload: list[JsonValue] = [rule_to_dict(rule) for rule in rules]
         self._json_store.write(
             self.path,
             payload,

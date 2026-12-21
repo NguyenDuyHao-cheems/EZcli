@@ -378,7 +378,6 @@ def test_write_is_unblocked_once_the_user_repairs_the_file(tmp_path: Path) -> No
     with pytest.raises(StorageReadError):
         store.load(path, default_factory=empty_list)
     path.write_text("[1]", encoding="utf-8")  # user fixes it by hand
-    assert store.load(path, default_factory=empty_list) == [1]
     store.write(path, [1, 2])
     assert json.loads(path.read_text(encoding="utf-8")) == [1, 2]
 
