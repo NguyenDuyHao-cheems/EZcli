@@ -465,7 +465,7 @@ class HistoryStore:
             raise StorageValidationError(ex.code, self._path, ex.detail) from ex
         if migrated:
             self._store.backup_once(self._path)
-        self._store.write(self._path, updated, validate=validate_history)
+        self._store.write(self._path, updated, validate=_validate_after_migration)
         self._notify_evicted(evicted)
         return record
 

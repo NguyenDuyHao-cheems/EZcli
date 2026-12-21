@@ -1,75 +1,116 @@
 """Rule-based safety checks for Bash commands."""
 
+from __future__ import annotations
+
 import re
+from collections.abc import Sequence
+from datetime import datetime
 
-from ezcli.domain.models import SafetyLevel, SafetyResult
-
-_BLOCKED_PATTERNS: tuple[tuple[str, str], ...] = (
-    (
-        r"\brm\s+[^;\n]*-[^\s;]*r[^\s;]*f|\brm\s+[^;\n]*-[^\s;]*f[^\s;]*r",
-        "Recursive and forced file deletion may destroy data.",
-    ),
-    (
-        r"\bmkfs(?:\.\w+)?\b",
-        "Filesystem formatting can erase data.",
-    ),
-    (
-        r"\bdd\s+[^;\n]*\bof=/dev/",
-        "Writing directly to a device can destroy data.",
-    ),
-    (
-        r"\bshutdown\b|\breboot\b|\bpoweroff\b",
-        "This command can shut down or restart the system.",
-    ),
+from ezcli.domain.models import RuleMatch, SafetyLevel, SafetyResult, SafetyRule
+from ezcli.safety.aliases import (
+    ALIASES_FILENAME,
+    RESERVED_LINUX_COMMANDS,
+    AliasError,
+    AliasStore,
+    AliasValidationError,
+    validate_alias_name,
+    validate_aliases,
 )
-
-_WARNING_PATTERNS: tuple[tuple[str, str], ...] = (
-    (
-        r"\bsudo\b",
-        "This command requests elevated privileges.",
-    ),
-    (
-        r"\bchmod\s+(-R|--recursive)\b",
-        "Recursive permission changes may affect many files.",
-    ),
-    (
-        r"\bchown\s+(-R|--recursive)\b",
-        "Recursive ownership changes may affect many files.",
-    ),
-    (
-        r">\s*/(?:etc|usr|boot|dev|proc|sys)(?:/|\s|$)",
-        "This command writes to a sensitive system path.",
-    ),
+from ezcli.safety.rules import (
+    DEFAULT_BLOCKED_RULE_IDS,
+    DEFAULT_SAFETY_RULES,
+    SAFETY_RULES_FILENAME,
+    validate_safety_rules,
 )
+from ezcli.safety.store import SafetyRuleStore
+
+__all__ = [
+    "DEFAULT_BLOCKED_RULE_IDS",
+    "DEFAULT_SAFETY_RULES",
+    "SAFETY_RULES_FILENAME",
+    "ALIASES_FILENAME",
+    "RESERVED_LINUX_COMMANDS",
+    "AliasError",
+    "AliasStore",
+    "AliasValidationError",
+    "SafetyRuleStore",
+    "check_command",
+    "validate_alias_name",
+    "validate_aliases",
+    "validate_safety_rules",
+]
 
 
-def check_command(command: str) -> SafetyResult:
-    """Classify a command using basic rule-based pattern matching."""
+def _make_match(
+    rule: SafetyRule,
+    matched_text: str,
+    evaluated_at: datetime,
+) -> RuleMatch:
+    return RuleMatch(
+        rule_id=rule.rule_id,
+        rule_name=rule.rule_name,
+        level=rule.level,
+        description=rule.description,
+        matched_text=matched_text,
+        evaluated_at=evaluated_at,
+    )
+
+
+def check_command(
+    command: str,
+    rules: Sequence[SafetyRule] | None = None,
+    *,
+    store: SafetyRuleStore | None = None,
+    now: datetime | None = None,
+) -> SafetyResult:
+    """Classify a command using configured rule-based pattern matching.
+
+    When ``rules`` is ``None``, rules are loaded from ``store`` (or the default
+    ``SafetyRuleStore``). Storage errors propagate so callers never treat a
+    corrupt or unreadable rule file as safe.
+    """
     normalized = command.strip()
 
     if not normalized:
         return SafetyResult(
             level=SafetyLevel.BLOCKED,
             reasons=("Empty commands cannot be executed.",),
+            matched_rules=(),
         )
 
-    for pattern, reason in _BLOCKED_PATTERNS:
-        if re.search(pattern, normalized, flags=re.IGNORECASE):
+    active_rules: Sequence[SafetyRule]
+    if rules is not None:
+        active_rules = rules
+    else:
+        rule_store = store if store is not None else SafetyRuleStore()
+        active_rules = rule_store.ensure_defaults()
+
+    evaluated_at = now if now is not None else datetime.now().astimezone()
+
+    for rule in active_rules:
+        if not rule.is_enabled or rule.level is not SafetyLevel.BLOCKED:
+            continue
+        match = re.search(rule.pattern, normalized, flags=re.IGNORECASE)
+        if match is not None:
             return SafetyResult(
                 level=SafetyLevel.BLOCKED,
-                reasons=(reason,),
+                reasons=(rule.description,),
+                matched_rules=(_make_match(rule, match.group(0), evaluated_at),),
             )
 
-    warnings = tuple(
-        reason
-        for pattern, reason in _WARNING_PATTERNS
-        if re.search(pattern, normalized, flags=re.IGNORECASE)
-    )
+    matched_warnings: list[RuleMatch] = []
+    for rule in active_rules:
+        if not rule.is_enabled or rule.level is not SafetyLevel.WARNING:
+            continue
+        match = re.search(rule.pattern, normalized, flags=re.IGNORECASE)
+        if match is not None:
+            matched_warnings.append(_make_match(rule, match.group(0), evaluated_at))
 
-    if warnings:
+    if matched_warnings:
         return SafetyResult(
             level=SafetyLevel.WARNING,
-            reasons=warnings,
+            reasons=tuple(item.description for item in matched_warnings),
+            matched_rules=tuple(matched_warnings),
         )
 
-    return SafetyResult(level=SafetyLevel.SAFE)
+    return SafetyResult(level=SafetyLevel.SAFE, reasons=(), matched_rules=())

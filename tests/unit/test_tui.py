@@ -25,7 +25,12 @@ from ezcli.domain.models import (
     SafetyResult,
 )
 from ezcli.llm import LLMResult
-from ezcli.storage import HistoryRecorder, create_history_recorder
+from ezcli.storage import (
+    HistoryRecorder,
+    StorageErrorCode,
+    StorageReadError,
+    create_history_recorder,
+)
 from ezcli.tui import (
     OLLAMA_UNAVAILABLE_MESSAGE,
     ConfirmScreen,
@@ -367,7 +372,12 @@ def test_edit_and_confirm_reuse_generation_directory(
                 app._on_confirmation(True)
                 await app.workers.wait_for_complete()
                 await pilot.pause()
-                execute.assert_called_once_with("pwd -P", confirmed=True, cwd=original)
+                execute.assert_called_once_with(
+                    "pwd -P",
+                    confirmed=True,
+                    confirmed_safety=prepared.safety,
+                    cwd=original,
+                )
 
     asyncio.run(_test())
 
@@ -844,6 +854,114 @@ def test_execution_failed_displays_stderr_and_resets_state(tmp_path: Path) -> No
             assert _ui_state(app) == UIState.IDLE
             assert app._prepared is None
             assert app.query_one("#prompt").disabled is False
+
+    asyncio.run(_test())
+
+
+def test_modify_safety_storage_error_restores_review_state(tmp_path: Path) -> None:
+    async def _test() -> None:
+        app = _isolated_app(tmp_path)
+        prepared = _make_prepared(command="echo original")
+        error = StorageReadError(
+            StorageErrorCode.JSON_MALFORMED,
+            tmp_path / "safety_rules.json",
+            "invalid JSON",
+        )
+
+        async with app.run_test() as pilot:
+            app._show_result(prepared)
+            with patch("ezcli.tui.check_command", side_effect=error):
+                app._on_modified("echo modified")
+                await pilot.pause()
+
+            result_text = str(app.query_one("#result", Static).content)
+            assert app._prepared == prepared
+            assert app.state == UIState.REVIEW
+            assert "Không thể kiểm tra an toàn" in result_text
+            assert "invalid JSON" in result_text
+
+    asyncio.run(_test())
+
+
+def test_execution_safety_storage_error_restores_review_state(tmp_path: Path) -> None:
+    async def _test() -> None:
+        app = _isolated_app(tmp_path)
+        prepared = _make_prepared(command="echo original")
+        error = StorageReadError(
+            StorageErrorCode.JSON_MALFORMED,
+            tmp_path / "safety_rules.json",
+            "invalid JSON",
+        )
+
+        async with app.run_test() as pilot:
+            app._show_result(prepared)
+            with patch("ezcli.tui.execute_command", side_effect=error):
+                app._on_confirmation(confirmed=True)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            result_text = str(app.query_one("#result", Static).content)
+            assert app._prepared == prepared
+            assert app.state == UIState.REVIEW
+            assert "Không thể kiểm tra an toàn" in result_text
+            assert "invalid JSON" in result_text
+
+    asyncio.run(_test())
+
+
+def test_changed_warning_requires_a_new_confirmation(tmp_path: Path) -> None:
+    async def _test() -> None:
+        app = _isolated_app(tmp_path)
+        prepared = _make_prepared(command="echo original", level=SafetyLevel.SAFE)
+        updated_safety = SafetyResult(
+            level=SafetyLevel.WARNING,
+            reasons=("New warning rule matched.",),
+        )
+        recheck_result = ExecutionResult(
+            status=ExecutionStatus.CANCELLED,
+            safety=updated_safety,
+            stderr="Safety warnings changed; updated confirmation is required.",
+        )
+        success_result = ExecutionResult(
+            status=ExecutionStatus.SUCCESS,
+            safety=updated_safety,
+            stdout="done\n",
+            exit_code=0,
+        )
+
+        async with app.run_test() as pilot:
+            app._show_result(prepared)
+            with (
+                patch(
+                    "ezcli.tui.execute_command",
+                    side_effect=[recheck_result, success_result],
+                ) as execute,
+                patch.object(app.service, "record_outcome") as record,
+            ):
+                await pilot.press("e")
+                await pilot.pause()
+                await pilot.press("y")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                assert isinstance(app.screen, ConfirmScreen)
+                assert app._prepared is not None
+                assert app._prepared.safety == updated_safety
+                assert "New warning rule matched." in str(
+                    app.screen.query_one(Static).content
+                )
+                record.assert_not_called()
+
+                await pilot.press("y")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            assert execute.call_count == 2
+            assert (
+                execute.call_args_list[1].kwargs["confirmed_safety"] == updated_safety
+            )
+            record.assert_called_once()
+            assert app.state == UIState.IDLE
 
     asyncio.run(_test())
 

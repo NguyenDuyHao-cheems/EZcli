@@ -40,11 +40,37 @@ class GeneratedCommand:
 
 
 @dataclass(frozen=True)
+class SafetyRule:
+    """A rule loaded from safety_rules.json (PA03 SafetyRule)."""
+
+    rule_id: str
+    rule_name: str
+    pattern: str
+    level: SafetyLevel
+    description: str
+    is_enabled: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RuleMatch:
+    """A safety rule matched while evaluating a command."""
+
+    rule_id: str
+    rule_name: str
+    level: SafetyLevel
+    description: str
+    matched_text: str
+    evaluated_at: datetime
+
+
+@dataclass(frozen=True)
 class SafetyResult:
     """Result returned by the safety checker."""
 
     level: SafetyLevel
     reasons: tuple[str, ...] = ()
+    matched_rules: tuple[RuleMatch, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,6 +117,19 @@ class ExecutionResult:
     stderr: str = ""
     exit_code: int | None = None
     execution_duration_ms: int | None = None
+
+
+@dataclass(frozen=True)
+class CommandAlias:
+    """A persisted command alias (PA03 CommandAlias)."""
+
+    alias_id: str
+    alias_name: str
+    command: str
+    description: str | None
+    source_history_id: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass(frozen=True)

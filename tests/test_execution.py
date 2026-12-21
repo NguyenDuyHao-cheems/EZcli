@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-from ezcli.domain.models import ExecutionStatus, SafetyLevel
+from ezcli.domain.models import ExecutionStatus, SafetyLevel, SafetyResult
 from ezcli.execution import ExecutionResult, execute_command
 
 
@@ -45,6 +45,28 @@ def test_warning_command_requires_confirmation() -> None:
         executed = execute_command(command, confirmed=True)
         assert executed.status == ExecutionStatus.SUCCESS
         mock_run.assert_called_once()
+
+
+def test_new_warning_after_confirmation_requires_reconfirmation() -> None:
+    updated_safety = SafetyResult(
+        level=SafetyLevel.WARNING,
+        reasons=("New warning rule matched.",),
+    )
+
+    with (
+        patch("ezcli.execution.check_command", return_value=updated_safety),
+        patch("ezcli.execution.subprocess.run") as mock_run,
+    ):
+        result = execute_command(
+            "echo example",
+            confirmed=True,
+            confirmed_safety=SafetyResult(level=SafetyLevel.SAFE),
+        )
+
+    assert result.status == ExecutionStatus.CANCELLED
+    assert result.safety == updated_safety
+    assert "confirmation is required" in result.stderr.lower()
+    mock_run.assert_not_called()
 
 
 def test_confirmed_command_executes() -> None:
