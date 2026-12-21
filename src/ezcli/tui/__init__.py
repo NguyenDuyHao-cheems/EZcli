@@ -7,7 +7,6 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from enum import StrEnum
-from pathlib import Path
 from typing import TextIO
 from urllib.error import URLError
 
@@ -24,16 +23,13 @@ from textual.widgets import Button, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from ezcli.application import CommandService, PreparedCommand
-from ezcli.context import format_shell_path, get_environment_context
+from ezcli.context import format_shell_path
 from ezcli.domain.models import (
     ExecutionResult,
     ExecutionStatus,
-    GeneratedCommand,
     SafetyLevel,
 )
-from ezcli.execution import execute_command
 from ezcli.plugins import handle_plugin_command
-from ezcli.safety import check_command
 from ezcli.storage import HistoryEntryView, StorageError
 from ezcli.tui.commands import SLASH_COMMANDS
 
@@ -737,21 +733,24 @@ class EZcliApp(App[None]):
         self._last_prompt = prompt
         if result.command:
             try:
-                safety = check_command(result.command)
+                prepared = self.service.prepare_existing_command(
+                    result.command,
+                    prompt=prompt,
+                )
             except StorageError as exc:
                 self._show_safety_error(exc)
                 return
-            context = get_environment_context()
-            prepared = PreparedCommand(
-                generated=GeneratedCommand(prompt=prompt, command=result.command),
-                safety=safety,
-                context=context,
-            )
+            context = prepared.context
+            safety = prepared.safety
             self._prepared = prepared
             self._state = UIState.REVIEW
             self.query_one("#prompt", TextArea).disabled = True
             self._refresh_actions()
-            directory = format_shell_path(context.working_directory or None)
+            directory = format_shell_path(
+                context.working_directory
+                if context and context.working_directory
+                else None
+            )
             label, color = _safety_style(safety.level)
             text = Text()
             text.append(f"[{label}] ", style=f"bold {color}")
@@ -805,14 +804,18 @@ class EZcliApp(App[None]):
             self._state = UIState.REVIEW
             self._refresh_actions()
             return
-        cleaned = command.strip()
-        if not cleaned or "\n" in cleaned or "\r" in cleaned:
+        try:
+            updated = self.service.update_prepared_command(self._prepared, command)
+        except ValueError as exc:
             self._state = UIState.REVIEW
             self._refresh_actions()
+            cleaned = command.strip()
             error_msg = (
                 "Lệnh không được để trống."
                 if not cleaned
                 else "Chỉ hỗ trợ một dòng lệnh Bash."
+                if "\n" in cleaned or "\r" in cleaned
+                else str(exc)
             )
             notice = Text(f"{error_msg}\n\n", style="red")
             notice.append_text(
@@ -823,25 +826,9 @@ class EZcliApp(App[None]):
             )
             self._update_result(notice)
             return
-        explanation = (
-            self._prepared.generated.explanation
-            if cleaned == self._prepared.generated.command
-            else ""
-        )
-        try:
-            safety = check_command(cleaned)
         except StorageError as exc:
             self._show_safety_error(exc, self._prepared)
             return
-        updated = replace(
-            self._prepared,
-            generated=replace(
-                self._prepared.generated,
-                command=cleaned,
-                explanation=explanation,
-            ),
-            safety=safety,
-        )
         self._show_result(updated)
 
     def _on_confirmation(self, confirmed: bool | None) -> None:
@@ -890,14 +877,8 @@ class EZcliApp(App[None]):
             except Exception:
                 pass
 
-        directory = prepared.context.working_directory if prepared.context else ""
         try:
-            result = execute_command(
-                prepared.generated.command,
-                confirmed=True,
-                confirmed_safety=prepared.safety,
-                cwd=Path(directory) if directory else None,
-            )
+            outcome = self.service.execute_prepared(prepared, confirmed=True)
         except StorageError as exc:
             self._dispatch_to_ui(
                 self._show_safety_error,
@@ -907,6 +888,7 @@ class EZcliApp(App[None]):
             )
             return
 
+        result = outcome.result
         if (
             result.status == ExecutionStatus.CANCELLED
             and result.safety.level == SafetyLevel.WARNING
@@ -919,18 +901,11 @@ class EZcliApp(App[None]):
             )
             return
 
-        # One PA03 record per finished request, written exactly once by the service.
-        history_error: str | None = None
-        try:
-            self.service.record_outcome(prepared, result)
-        except Exception as exc:  # keep the UI usable; the warning shows the error
-            history_error = str(exc)
-
         self._dispatch_to_ui(
             self._show_execution_result,
             request_id,
             result,
-            history_error,
+            outcome.history_error,
         )
 
     def _show_execution_result(

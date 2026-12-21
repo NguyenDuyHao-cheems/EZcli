@@ -1,7 +1,8 @@
 """History wiring: one PA03 record per finished request, same source for /history.
 
 Runs the real TUI headless with a fake LLM and a patched ``execute_command`` so no
-shell command is ever executed.
+unsafe shell command is ever executed. Includes an isolated BUG-01 regression test
+using a harmless command.
 """
 
 from __future__ import annotations
@@ -32,15 +33,29 @@ class FakeLLMResult:
 
 
 class FakeLLM:
+    def __init__(
+        self, command: str = "echo hi", explanation: str = "prints hi"
+    ) -> None:
+        self._command = command
+        self._explanation = explanation
+        self.generate_calls = 0
+        self.explain_calls = 0
+
     def generate(self, prompt: str, context: dict[str, str]) -> FakeLLMResult:
-        return FakeLLMResult(True, "echo hi")
+        self.generate_calls += 1
+        return FakeLLMResult(True, self._command)
 
     def explain(self, command: str) -> FakeLLMResult:
-        return FakeLLMResult(True, "prints hi")
+        self.explain_calls += 1
+        return FakeLLMResult(True, self._explanation)
 
 
 def fake_execute(
-    command: str, *, confirmed: bool, cwd: Path | None = None
+    command: str,
+    *,
+    confirmed: bool,
+    confirmed_safety: SafetyResult | None = None,
+    cwd: Path | None = None,
 ) -> ExecutionResult:
     safety: SafetyResult = check_command(command)
     return ExecutionResult(
@@ -53,11 +68,12 @@ def fake_execute(
     )
 
 
-def make_app(tmp_path: Path) -> tuple[EZcliApp, HistoryRecorder]:
+def make_app(tmp_path: Path, llm: FakeLLM | None = None) -> tuple[EZcliApp, FakeLLM]:
+    fake_llm = llm or FakeLLM()
     recorder = create_history_recorder(
         config_path=tmp_path / "config.json", history_path=tmp_path / "history.json"
     )
-    return EZcliApp(service=CommandService(FakeLLM(), recorder)), recorder  # type: ignore[arg-type]
+    return EZcliApp(service=CommandService(fake_llm, recorder)), fake_llm  # type: ignore[arg-type]
 
 
 async def wait_for_state(app: EZcliApp, pilot: Pilot[None], state: str) -> None:
@@ -86,18 +102,17 @@ def run(
     asyncio.run(main())
 
 
-def history(tmp_path: Path) -> list[dict[str, object]]:
-    path = tmp_path / "history.json"
-    if not path.exists():
+def history(history_path: Path) -> list[dict[str, object]]:
+    if not history_path.exists():
         return []
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(history_path.read_text(encoding="utf-8"))
     assert isinstance(data, list)
     return data
 
 
 @pytest.fixture(autouse=True)
 def patched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("ezcli.tui.execute_command", fake_execute)
+    monkeypatch.setattr("ezcli.application.execute_command", fake_execute)
     monkeypatch.chdir(tmp_path)  # a stray legacy file would land here
 
 
@@ -115,7 +130,7 @@ def test_executed_command_is_recorded_exactly_once_in_the_pa03_file(
 ) -> None:
     app, _ = make_app(tmp_path)
     run(execute_flow, app)
-    entries = history(tmp_path)
+    entries = history(tmp_path / "history.json")
     assert len(entries) == 1
     entry = entries[0]
     assert entry["status"] == "success"
@@ -134,15 +149,57 @@ def test_explanation_is_kept_in_the_record(tmp_path: Path) -> None:
         await generate(app, pilot)
         await pilot.press("d")
         await wait_for_state(app, pilot, "review")
+        assert "prints hi" in str(app.query_one("#result").render())
         await pilot.press("e")
         await pilot.pause(0.1)
         await pilot.press("y")
         await app.workers.wait_for_complete()
         await wait_for_state(app, pilot, "idle")
 
-    app, _ = make_app(tmp_path)
+    app, fake_llm = make_app(tmp_path)
     run(flow, app)
-    assert history(tmp_path)[0]["explanation"] == "prints hi"
+    assert fake_llm.generate_calls == 1
+    assert fake_llm.explain_calls == 1
+    entries = history(tmp_path / "history.json")
+    assert len(entries) == 1
+    assert entries[0]["explanation"] == "prints hi"
+
+
+def test_describe_then_abort_writes_no_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    def spy_execute(
+        command: str,
+        *,
+        confirmed: bool,
+        confirmed_safety: SafetyResult | None = None,
+        cwd: Path | None = None,
+    ) -> ExecutionResult:
+        nonlocal calls
+        calls += 1
+        return fake_execute(
+            command, confirmed=confirmed, confirmed_safety=confirmed_safety, cwd=cwd
+        )
+
+    monkeypatch.setattr("ezcli.application.execute_command", spy_execute)
+
+    async def flow(app: EZcliApp, pilot: Pilot[None]) -> None:
+        await generate(app, pilot)
+        await pilot.press("d")
+        await wait_for_state(app, pilot, "review")
+        assert "prints hi" in str(app.query_one("#result").render())
+        await pilot.press("a")
+        await wait_for_state(app, pilot, "idle")
+
+    app, fake_llm = make_app(tmp_path)
+    run(flow, app)
+    assert fake_llm.generate_calls == 1
+    assert fake_llm.explain_calls == 1
+    assert calls == 0
+    assert history(tmp_path / "history.json") == []
 
 
 def test_cancelling_the_confirmation_writes_no_history(tmp_path: Path) -> None:
@@ -155,7 +212,7 @@ def test_cancelling_the_confirmation_writes_no_history(tmp_path: Path) -> None:
 
     app, _ = make_app(tmp_path)
     run(flow, app)
-    assert history(tmp_path) == []
+    assert history(tmp_path / "history.json") == []
 
 
 def test_history_command_reads_the_same_store(tmp_path: Path) -> None:
@@ -194,13 +251,13 @@ def test_storage_failure_warns_without_hiding_output_and_unlocks_the_ui(
     run(flow, app)
     assert "hi" in shown[0]  # command output is still displayed
     assert "Cảnh báo" in shown[0]
-    assert history(tmp_path) == []
+    assert history(tmp_path / "history.json") == []
 
 
 def test_record_outcome_writes_once_per_request_and_needs_a_context(
     tmp_path: Path,
 ) -> None:
-    recorder = create_history_recorder(
+    recorder: HistoryRecorder = create_history_recorder(
         config_path=tmp_path / "config.json", history_path=tmp_path / "history.json"
     )
     service = CommandService(FakeLLM(), recorder)  # type: ignore[arg-type]
@@ -209,8 +266,68 @@ def test_record_outcome_writes_once_per_request_and_needs_a_context(
 
     assert service.record_outcome(prepared, result) is not None
     assert service.record_outcome(prepared, result) is None  # same request again
-    assert len(history(tmp_path)) == 1
+    assert len(history(tmp_path / "history.json")) == 1
 
     no_context = type(prepared)(prepared.generated, prepared.safety, None)
     with pytest.raises(ValueError, match="environment context"):
         service.record_outcome(no_context, result)
+
+
+def test_bug01_single_pa03_history_survives_restart_without_legacy_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HAO-04.5 / BUG-01: default stores persist once in data dir across restarts."""
+    from ezcli.execution import execute_command as real_execute_command
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    work_dir = tmp_path / "workspace"
+    work_dir.mkdir()
+
+    monkeypatch.setenv("EZCLI_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("EZCLI_DATA_DIR", str(data_dir))
+    monkeypatch.chdir(work_dir)
+    monkeypatch.setattr("ezcli.application.execute_command", real_execute_command)
+
+    first_app = EZcliApp(service=CommandService(llm_client=FakeLLM("echo bug01-ok")))  # type: ignore[arg-type]
+    run(execute_flow, first_app)
+
+    history_path = data_dir / "history.json"
+    entries = history(history_path)
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["prompt"] == "list files"
+    assert entry["command"] == "echo bug01-ok"
+    assert entry["safety_level"] == "safe"
+    assert entry["status"] == "success"
+    assert entry["exit_code"] == 0
+    assert entry["stdout"] == "bug01-ok\n"
+    assert entry["stderr"] == ""
+    assert isinstance(entry["execution_duration_ms"], int)
+    assert entry["matched_rules"] == []
+    assert isinstance(entry["context"], dict)
+    assert entry["context"]["context_id"] == entry["context_id"]
+    assert entry["context"]["working_directory"] == str(work_dir)
+    assert not (work_dir / ".ezcli_history.json").exists()
+
+    # Restart with a fresh app and default service pointing at the same data dir.
+    restarted_app = EZcliApp(
+        service=CommandService(llm_client=FakeLLM("echo unused"))  # type: ignore[arg-type]
+    )
+
+    async def read_history_after_restart(app: EZcliApp, pilot: Pilot[None]) -> None:
+        await pilot.pause()
+        app.query_one("#prompt").focus()
+        await pilot.press(*"/history")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        shown = str(app.query_one("#result").render())
+        assert "LỊCH SỬ" in shown
+        assert "echo bug01-ok" in shown
+        assert "list files" in shown
+        assert "Exit Code: 0" in shown
+
+    run(read_history_after_restart, restarted_app)
+    assert not (work_dir / ".ezcli_history.json").exists()
+    assert len(history(history_path)) == 1

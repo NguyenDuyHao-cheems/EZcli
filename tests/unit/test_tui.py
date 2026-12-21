@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -51,7 +52,16 @@ def _make_prepared(
     level: SafetyLevel = SafetyLevel.SAFE,
     reasons: tuple[str, ...] = (),
     explanation: str = "",
+    context: EnvironmentContext | None = None,
 ) -> PreparedCommand:
+    snapshot = context or EnvironmentContext(
+        context_id=str(uuid.uuid4()),
+        working_directory=str(Path.cwd()),
+        current_shell="/bin/bash",
+        os_distribution="Ubuntu 24.04",
+        git_branch=None,
+        captured_at=datetime.now().astimezone(),
+    )
     return PreparedCommand(
         generated=GeneratedCommand(
             prompt=prompt,
@@ -59,6 +69,7 @@ def _make_prepared(
             explanation=explanation,
         ),
         safety=SafetyResult(level=level, reasons=reasons),
+        context=snapshot,
     )
 
 
@@ -133,7 +144,7 @@ def test_whitespace_prompt_is_ignored_without_llm_or_history(tmp_path: Path) -> 
         async with app.run_test() as pilot:
             with (
                 patch.object(app.service, "prepare_command") as mock_prepare,
-                patch("ezcli.tui.execute_command") as mock_execute,
+                patch("ezcli.application.execute_command") as mock_execute,
             ):
                 await pilot.press("space", "space", "space", "enter")
                 await pilot.pause()
@@ -286,7 +297,7 @@ def test_blocked_command_denies_execute_and_modify_but_allows_describe(
             app._show_result(prepared)
 
             with (
-                patch("ezcli.tui.execute_command") as mock_execute,
+                patch("ezcli.application.execute_command") as mock_execute,
                 patch.object(
                     app.service,
                     "explain_command",
@@ -366,7 +377,9 @@ def test_edit_and_confirm_reuse_generation_directory(
             )
 
             result = ExecutionResult(ExecutionStatus.SUCCESS, prepared.safety)
-            with patch("ezcli.tui.execute_command", return_value=result) as execute:
+            with patch(
+                "ezcli.application.execute_command", return_value=result
+            ) as execute:
                 app._on_confirmation(False)
                 execute.assert_not_called()
                 app._on_confirmation(True)
@@ -408,8 +421,23 @@ def test_modify_clears_explanation_and_rechecks_to_blocked(tmp_path: Path) -> No
             assert app._prepared.generated.explanation == "Liệt kê tệp."
 
             # Editing into a dangerous command clears explanation and blocks execution.
-            app._on_modified("rm -rf /tmp/demo")
+            with patch.object(
+                app.service,
+                "update_prepared_command",
+                wraps=app.service.update_prepared_command,
+            ) as spy_update:
+                await pilot.press("m")
+                await pilot.pause()
+                assert isinstance(app.screen, ModifyScreen)
+                app.screen.query_one(
+                    "#modified-command", Input
+                ).value = "rm -rf /tmp/demo"
+                await pilot.press("enter")
+                await pilot.pause()
+
+            spy_update.assert_called_once_with(prepared, "rm -rf /tmp/demo")
             assert app._prepared is not None
+            assert app._prepared.context is prepared.context
             assert app._prepared.generated.command == "rm -rf /tmp/demo"
             assert app._prepared.generated.explanation == ""
             assert app._prepared.safety.level == SafetyLevel.BLOCKED
@@ -701,7 +729,7 @@ def test_confirm_screen_keyboard_n_and_esc_return_to_review_without_history(
             prepared = _make_prepared(command="echo hi", level=SafetyLevel.SAFE)
             app._show_result(prepared)
 
-            with patch("ezcli.tui.execute_command") as mock_execute:
+            with patch("ezcli.application.execute_command") as mock_execute:
                 await pilot.press("e")
                 await pilot.pause()
                 assert isinstance(app.screen, ConfirmScreen)
@@ -748,7 +776,7 @@ def test_confirm_screen_default_focus_on_cancel_makes_enter_safe(
             prepared = _make_prepared(command="echo safe", level=SafetyLevel.SAFE)
             app._show_result(prepared)
 
-            with patch("ezcli.tui.execute_command") as mock_execute:
+            with patch("ezcli.application.execute_command") as mock_execute:
                 await pilot.press("e")
                 await pilot.pause()
                 assert isinstance(app.screen, ConfirmScreen)
@@ -842,7 +870,7 @@ def test_execution_failed_displays_stderr_and_resets_state(tmp_path: Path) -> No
             app._last_prompt = "read missing"
             app._show_result(prepared)
 
-            with patch("ezcli.tui.execute_command", return_value=failed_result):
+            with patch("ezcli.application.execute_command", return_value=failed_result):
                 app._on_confirmation(confirmed=True)
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -870,7 +898,7 @@ def test_modify_safety_storage_error_restores_review_state(tmp_path: Path) -> No
 
         async with app.run_test() as pilot:
             app._show_result(prepared)
-            with patch("ezcli.tui.check_command", side_effect=error):
+            with patch("ezcli.application.check_command", side_effect=error):
                 app._on_modified("echo modified")
                 await pilot.pause()
 
@@ -895,7 +923,7 @@ def test_execution_safety_storage_error_restores_review_state(tmp_path: Path) ->
 
         async with app.run_test() as pilot:
             app._show_result(prepared)
-            with patch("ezcli.tui.execute_command", side_effect=error):
+            with patch("ezcli.application.execute_command", side_effect=error):
                 app._on_confirmation(confirmed=True)
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -933,7 +961,7 @@ def test_changed_warning_requires_a_new_confirmation(tmp_path: Path) -> None:
             app._show_result(prepared)
             with (
                 patch(
-                    "ezcli.tui.execute_command",
+                    "ezcli.application.execute_command",
                     side_effect=[recheck_result, success_result],
                 ) as execute,
                 patch.object(app.service, "record_outcome") as record,
@@ -995,7 +1023,7 @@ def test_keyboard_y_executes_in_worker_locks_keys_and_resets_state(
             app._show_result(prepared)
 
             with patch(
-                "ezcli.tui.execute_command", side_effect=slow_execute
+                "ezcli.application.execute_command", side_effect=slow_execute
             ) as execute:
                 await pilot.press("e")
                 await pilot.pause()
@@ -1005,8 +1033,8 @@ def test_keyboard_y_executes_in_worker_locks_keys_and_resets_state(
                 await asyncio.to_thread(started.wait, 5)
                 assert _ui_state(app) == UIState.EXECUTING
 
-                # Keys must be locked while subprocess is running.
-                await pilot.press("escape", "a", "e", "m", "d")
+                # Keys (including repeated confirms) must be locked while running.
+                await pilot.press("escape", "a", "e", "y", "y", "m", "d")
                 await pilot.pause()
                 assert _ui_state(app) == UIState.EXECUTING
 
@@ -1053,7 +1081,7 @@ def test_execution_surfaces_history_save_error_without_hiding_output(
             app._show_result(prepared)
 
             with (
-                patch("ezcli.tui.execute_command", return_value=exec_result),
+                patch("ezcli.application.execute_command", return_value=exec_result),
                 patch.object(
                     app.service, "record_outcome", side_effect=OSError("disk full")
                 ),
@@ -1088,7 +1116,7 @@ def test_on_confirmation_output_has_no_stdout_stderr_prefixes(tmp_path: Path) ->
                 exit_code=0,
             )
 
-            with patch("ezcli.tui.execute_command", return_value=mock_result):
+            with patch("ezcli.application.execute_command", return_value=mock_result):
                 app._on_confirmation(confirmed=True)
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -1162,7 +1190,9 @@ def test_confirm_screen_warning_shows_reasons_and_executes_on_y(tmp_path: Path) 
 
         async with app.run_test() as pilot:
             app._show_result(prepared)
-            with patch("ezcli.tui.execute_command", return_value=exec_result) as run:
+            with patch(
+                "ezcli.application.execute_command", return_value=exec_result
+            ) as run:
                 await pilot.press("e")
                 await pilot.pause()
                 assert isinstance(app.screen, ConfirmScreen)
