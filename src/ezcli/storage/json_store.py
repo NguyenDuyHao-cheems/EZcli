@@ -75,10 +75,24 @@ class JsonStore:
     ) -> JsonValue:
         """Read ``path``; create it from ``default_factory`` only if it is missing."""
         path = Path(path)
+        data = self.load_existing(path, validate=validate)
+        if data is None:
+            return self._initialise(path, default_factory, validate)
+        return data
+
+    def load_existing(
+        self, path: Path, *, validate: Validator | None = None
+    ) -> JsonValue | None:
+        """Read ``path``; ``None`` if it does not exist. Never creates or writes.
+
+        For read-only callers (the history query service): a missing file must not be
+        initialised here, or a concurrent first write could be overwritten with ``[]``.
+        """
+        path = Path(path)
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
-            return self._initialise(path, default_factory, validate)
+            return None
         except OSError as ex:
             raise StorageReadError(
                 _os_error_code(ex), path, f"read failed: {ex}"

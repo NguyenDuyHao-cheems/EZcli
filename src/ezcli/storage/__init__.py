@@ -15,6 +15,7 @@ from ezcli.storage.history_mapping import (
     record_to_entry,
 )
 from ezcli.storage.history_recorder import HistoryRecorder, create_history_recorder
+from ezcli.storage.history_service import HistoryService, create_history_service
 from ezcli.storage.history_store import (
     HistoryRecord,
     HistoryStore,
@@ -30,6 +31,7 @@ __all__ = [
     "HistoryEntryView",
     "HistoryRecord",
     "HistoryRecorder",
+    "HistoryService",
     "HistoryStore",
     "JsonStore",
     "JsonValue",
@@ -44,6 +46,7 @@ __all__ = [
     "build_history_record",
     "config_dir",
     "create_history_recorder",
+    "create_history_service",
     "data_dir",
     "migrate_history",
     "record_to_entry",

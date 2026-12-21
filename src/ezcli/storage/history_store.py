@@ -420,6 +420,10 @@ class HistoryStore:
         data = self._store.load(
             self._path, default_factory=_empty, validate=_validate_after_migration
         )
+        return self._migrated(data)
+
+    @staticmethod
+    def _migrated(data: JsonValue) -> tuple[list[JsonValue], bool]:
         migrated, changed = migrate_history(data)
         if not isinstance(migrated, list):  # pragma: no cover - validated above
             raise TypeError("history root is not an array")
@@ -429,6 +433,13 @@ class HistoryStore:
     def load(self) -> list[HistoryRecord]:
         """All entries, oldest first. Creates ``[]`` on first run; never rewrites."""
         entries, _ = self._read_entries()
+        return [HistoryRecord.from_dict(_as_mapping(entry)) for entry in entries]
+
+    def load_snapshot(self) -> list[HistoryRecord]:
+        data = self._store.load_existing(self._path, validate=_validate_after_migration)
+        if data is None:
+            return []
+        entries, _ = self._migrated(data)
         return [HistoryRecord.from_dict(_as_mapping(entry)) for entry in entries]
 
     def get(self, history_id: str) -> HistoryRecord | None:

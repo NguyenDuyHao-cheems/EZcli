@@ -91,9 +91,10 @@ TUI chỉ gọi qua tầng service, không tự tạo `HistoryStore` riêng và 
 
 ### 3.2. `HistoryService` (`HA-04` — Hà)
 
-- `list_entries() -> list[HistoryEntry]`: trả danh sách mới nhất trước; trả `[]` nếu tệp chưa tồn tại hoặc rỗng.
-- `search_entries(query: str) -> list[HistoryEntry]`: tìm kiếm mờ theo `prompt` và `command`; `query` rỗng trả lại như `list_entries()`.
-- `get_entry(history_id: str) -> HistoryEntry | None`: lấy chi tiết một bản ghi.
+- `list_entries() -> list[HistoryRecord]`: trả danh sách mới nhất trước; trả `[]` nếu tệp chưa tồn tại hoặc rỗng.
+- `search_entries(query: str, *, ranked: bool = True) -> list[HistoryRecord]`: tìm kiếm mờ theo `prompt` và `command`; `query` rỗng trả lại như `list_entries()`. `ranked=True` ưu tiên mức khớp, `ranked=False` giữ thứ tự mới nhất trước.
+- `get_entry(history_id: str) -> HistoryRecord | None`: lấy bản ghi đầy đủ theo ID, gồm thông tin thực thi và context cho màn hình chi tiết hoặc nạp lại lệnh.
+- Khi caller chỉ cần trường cũ của domain `HistoryEntry`, dùng `record_to_entry(record)`.
 - Tệp hỏng JSON hoặc lỗi I/O: ném `StorageError`, không nuốt lỗi và không ghi đè tệp hiện có.
 
 ### 3.3. `AliasService` (`HANH-04` — Hạnh)
