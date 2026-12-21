@@ -5,13 +5,15 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from uuid import uuid4
 
 from ezcli.domain.models import CommandAlias
 from ezcli.safety.aliases import (
     AliasAlreadyExistsError,
+    AliasConfirmation,
+    AliasConfirmationStaleError,
     AliasNotFoundError,
     AliasStore,
     AliasValidationError,
@@ -39,12 +41,21 @@ def validate_bash_syntax(command: str) -> None:
         raise AliasValidationError("BASH_UNAVAILABLE") from exc
     except subprocess.TimeoutExpired as exc:
         raise AliasValidationError("BASH_VALIDATION_TIMEOUT") from exc
+    except ValueError as exc:
+        raise AliasValidationError("INVALID_ALIAS_COMMAND", str(exc)) from exc
+    except OSError as exc:
+        raise AliasValidationError("BASH_VALIDATION_FAILED", str(exc)) from exc
 
     if result.returncode != 0:
         raise AliasValidationError(
             "INVALID_ALIAS_COMMAND",
             result.stderr.strip() or None,
         )
+
+
+def _next_updated_at(previous: datetime) -> datetime:
+    now = datetime.now().astimezone()
+    return now if now > previous else previous + timedelta(microseconds=1)
 
 
 class AliasService:
@@ -76,25 +87,67 @@ class AliasService:
         source_history_id: str | None = None,
         *,
         overwrite: bool = False,
+        confirmation: AliasConfirmation | None = None,
     ) -> CommandAlias:
         self._store.validate_name(alias_name, command)
         self._syntax_checker(command)
 
-        now = datetime.now().astimezone()
-        alias = CommandAlias(
-            alias_id=str(uuid4()),
-            alias_name=alias_name,
-            command=command,
-            description=description,
-            source_history_id=source_history_id,
-            created_at=now,
-            updated_at=now,
-        )
-        if overwrite:
-            return self._store.upsert_preserving_identity(alias)
-        if not self._store.insert_if_absent(alias):
-            raise AliasAlreadyExistsError(alias_name)
-        return alias
+        new_alias_id = str(uuid4())
+
+        def create_or_overwrite(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            index = next(
+                (
+                    i
+                    for i, alias in enumerate(aliases)
+                    if alias.alias_name == alias_name
+                ),
+                None,
+            )
+            if index is None:
+                if confirmation is not None:
+                    raise AliasConfirmationStaleError(alias_name)
+                now = datetime.now().astimezone()
+                aliases.append(
+                    CommandAlias(
+                        alias_id=new_alias_id,
+                        alias_name=alias_name,
+                        command=command,
+                        description=description,
+                        source_history_id=source_history_id,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                return aliases
+
+            existing = aliases[index]
+            if not overwrite:
+                raise AliasAlreadyExistsError(
+                    alias_name,
+                    AliasConfirmation(
+                        alias_name=alias_name,
+                        target_alias_id=existing.alias_id,
+                        target_updated_at=existing.updated_at,
+                    ),
+                )
+            if not self._matches_confirmation(
+                confirmation,
+                alias_name=alias_name,
+                target=existing,
+            ):
+                raise AliasConfirmationStaleError(alias_name)
+
+            aliases[index] = replace(
+                existing,
+                command=command,
+                description=description,
+                source_history_id=source_history_id,
+                updated_at=_next_updated_at(existing.updated_at),
+            )
+            return aliases
+
+        updated = self._store.mutate_aliases(create_or_overwrite)
+        return next(alias for alias in updated if alias.alias_name == alias_name)
 
     def update_alias(
         self,
@@ -104,6 +157,7 @@ class AliasService:
         command: str | None = None,
         description: str | None | _Unset = _UNSET,
         overwrite: bool = False,
+        confirmation: AliasConfirmation | None = None,
     ) -> CommandAlias:
         if alias_name is not None:
             self._store.validate_name(alias_name)
@@ -134,10 +188,28 @@ class AliasService:
             )
             if conflicting is not None:
                 if not overwrite:
-                    raise AliasAlreadyExistsError(updated_name)
+                    raise AliasAlreadyExistsError(
+                        updated_name,
+                        AliasConfirmation(
+                            alias_name=updated_name,
+                            target_alias_id=aliases[conflicting].alias_id,
+                            target_updated_at=aliases[conflicting].updated_at,
+                            source_alias_id=current.alias_id,
+                            source_updated_at=current.updated_at,
+                        ),
+                    )
+                if not self._matches_confirmation(
+                    confirmation,
+                    alias_name=updated_name,
+                    target=aliases[conflicting],
+                    source=current,
+                ):
+                    raise AliasConfirmationStaleError(updated_name)
                 del aliases[conflicting]
                 if conflicting < index:
                     index -= 1
+            elif confirmation is not None:
+                raise AliasConfirmationStaleError(updated_name)
 
             aliases[index] = replace(
                 current,
@@ -148,12 +220,32 @@ class AliasService:
                     if isinstance(description, _Unset)
                     else description
                 ),
-                updated_at=datetime.now().astimezone(),
+                updated_at=_next_updated_at(current.updated_at),
             )
             return aliases
 
         updated_aliases = self._store.mutate_aliases(apply_update)
         return next(alias for alias in updated_aliases if alias.alias_id == alias_id)
+
+    @staticmethod
+    def _matches_confirmation(
+        confirmation: AliasConfirmation | None,
+        *,
+        alias_name: str,
+        target: CommandAlias,
+        source: CommandAlias | None = None,
+    ) -> bool:
+        if confirmation is None:
+            return False
+        return (
+            confirmation.alias_name == alias_name
+            and confirmation.target_alias_id == target.alias_id
+            and confirmation.target_updated_at == target.updated_at
+            and confirmation.source_alias_id
+            == (source.alias_id if source is not None else None)
+            and confirmation.source_updated_at
+            == (source.updated_at if source is not None else None)
+        )
 
     def delete_alias(self, alias_id: str) -> None:
         def remove_alias(aliases: list[CommandAlias]) -> list[CommandAlias]:

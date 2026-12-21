@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from ezcli.domain.models import CommandAlias
 from ezcli.safety import (
     AliasAlreadyExistsError,
+    AliasConfirmationStaleError,
     AliasNotFoundError,
     AliasService,
     AliasStore,
@@ -24,7 +27,10 @@ def service_for(
     *,
     syntax_checker: Callable[[str], None] = lambda _command: None,
 ) -> AliasService:
-    return AliasService(AliasStore(path), syntax_checker=syntax_checker)
+    return AliasService(
+        AliasStore(path, is_system_command=lambda _name: False),
+        syntax_checker=syntax_checker,
+    )
 
 
 def test_create_alias_validates_syntax_and_persists(tmp_path: Path) -> None:
@@ -84,7 +90,7 @@ def test_invalid_bash_update_does_not_change_existing_alias(
 ) -> None:
     path = tmp_path / "aliases.json"
     original = service_for(path).create_alias("findpy", "find . -name '*.py'")
-    service = AliasService(AliasStore(path))
+    service = service_for(path, syntax_checker=validate_bash_syntax)
     before = path.read_bytes()
     monkeypatch.setattr(
         subprocess,
@@ -111,19 +117,132 @@ def test_confirmed_create_overwrite_keeps_identity_and_creation_time(
     service = service_for(tmp_path / "aliases.json")
     original = service.create_alias("findpy", "find . -name '*.py'")
 
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        service.create_alias("findpy", "find . -name '*.txt'")
+
     updated = service.create_alias(
         "findpy",
         "find . -name '*.txt'",
         "Find text files",
         overwrite=True,
+        confirmation=info.value.confirmation,
     )
 
     assert updated.alias_id == original.alias_id
     assert updated.created_at == original.created_at
     assert updated.command == "find . -name '*.txt'"
     assert updated.description == "Find text files"
-    assert updated.updated_at >= original.updated_at
+    assert updated.updated_at > original.updated_at
     assert service.list_aliases() == [updated]
+
+
+def test_confirmed_overwrite_timestamp_advances_from_locked_record(
+    tmp_path: Path,
+) -> None:
+    future = datetime.fromisoformat("2030-01-01T00:00:00+00:00")
+    store = AliasStore(
+        tmp_path / "aliases.json",
+        is_system_command=lambda _name: False,
+    )
+    existing = CommandAlias(
+        alias_id="3d5f7b91-2c4e-4a6b-8d0f-3579bdf12468",
+        alias_name="findpy",
+        command="find . -name '*.py'",
+        description=None,
+        source_history_id=None,
+        created_at=future,
+        updated_at=future,
+    )
+    store.save([existing])
+    service = AliasService(store, syntax_checker=lambda _command: None)
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        service.create_alias("findpy", "find . -name '*.txt'")
+
+    updated = service.create_alias(
+        "findpy",
+        "find . -name '*.txt'",
+        overwrite=True,
+        confirmation=info.value.confirmation,
+    )
+
+    assert updated.alias_id == existing.alias_id
+    assert updated.created_at == existing.created_at
+    assert updated.updated_at > existing.updated_at
+    assert service.get_alias("findpy") == updated
+
+
+def test_stale_create_confirmation_cannot_overwrite_recreated_alias(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    first_session = service_for(path)
+    second_session = service_for(path)
+    original = first_session.create_alias("findpy", "find . -name '*.py'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        first_session.create_alias("findpy", "find . -name '*.txt'")
+
+    second_session.delete_alias(original.alias_id)
+    replacement = second_session.create_alias("findpy", "find . -name '*.log'")
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        first_session.create_alias(
+            "findpy",
+            "find . -name '*.txt'",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert path.read_bytes() == before
+    assert first_session.get_alias("findpy") == replacement
+
+
+def test_stale_create_confirmation_rejects_modified_same_alias(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    first_session = service_for(path)
+    second_session = service_for(path)
+    original = first_session.create_alias("findpy", "find . -name '*.py'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        first_session.create_alias("findpy", "find . -name '*.txt'")
+
+    changed = second_session.update_alias(
+        original.alias_id,
+        command="find . -name '*.log'",
+    )
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        first_session.create_alias(
+            "findpy",
+            "find . -name '*.txt'",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert path.read_bytes() == before
+    assert first_session.get_alias("findpy") == changed
+
+
+def test_create_overwrite_requires_a_confirmation_snapshot(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    service = service_for(path)
+    original = service.create_alias("findpy", "find . -name '*.py'")
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        service.create_alias(
+            "findpy",
+            "find . -name '*.txt'",
+            overwrite=True,
+        )
+
+    assert path.read_bytes() == before
+    assert service.get_alias("findpy") == original
 
 
 def test_update_by_id_requires_confirmation_for_name_collision(
@@ -135,7 +254,7 @@ def test_update_by_id_requires_confirmation_for_name_collision(
     conflicting = service.create_alias("findtxt", "find . -name '*.txt'")
     before = path.read_bytes()
 
-    with pytest.raises(AliasAlreadyExistsError):
+    with pytest.raises(AliasAlreadyExistsError) as info:
         service.update_alias(first.alias_id, alias_name="findtxt")
 
     assert path.read_bytes() == before
@@ -144,6 +263,7 @@ def test_update_by_id_requires_confirmation_for_name_collision(
         first.alias_id,
         alias_name="findtxt",
         overwrite=True,
+        confirmation=info.value.confirmation,
     )
 
     assert updated.alias_id == first.alias_id
@@ -151,6 +271,66 @@ def test_update_by_id_requires_confirmation_for_name_collision(
     assert service.list_aliases() == [updated]
     assert service.get_alias("findtxt") == updated
     assert conflicting.alias_id != updated.alias_id
+
+
+def test_stale_rename_confirmation_cannot_remove_recreated_alias(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    first_session = service_for(path)
+    second_session = service_for(path)
+    source = first_session.create_alias("findpy", "find . -name '*.py'")
+    conflict = first_session.create_alias("findtxt", "find . -name '*.txt'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        first_session.update_alias(source.alias_id, alias_name="findtxt")
+
+    second_session.delete_alias(conflict.alias_id)
+    replacement = second_session.create_alias("findtxt", "find . -name '*.log'")
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        first_session.update_alias(
+            source.alias_id,
+            alias_name="findtxt",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert path.read_bytes() == before
+    assert first_session.get_alias("findpy") == source
+    assert first_session.get_alias("findtxt") == replacement
+
+
+def test_stale_rename_confirmation_rejects_modified_source(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    first_session = service_for(path)
+    second_session = service_for(path)
+    source = first_session.create_alias("findpy", "find . -name '*.py'")
+    target = first_session.create_alias("findtxt", "find . -name '*.txt'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        first_session.update_alias(source.alias_id, alias_name="findtxt")
+
+    changed_source = second_session.update_alias(
+        source.alias_id,
+        command="find . -name '*.log'",
+    )
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        first_session.update_alias(
+            source.alias_id,
+            alias_name="findtxt",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert path.read_bytes() == before
+    assert first_session.get_alias("findpy") == changed_source
+    assert first_session.get_alias("findtxt") == target
 
 
 def test_update_and_delete_missing_alias_raise(tmp_path: Path) -> None:
@@ -242,11 +422,55 @@ def test_invalid_bash_syntax_raises_validation_error(
     assert "syntax error" in str(info.value)
 
 
+def test_bash_validation_rejects_nul_as_alias_validation_error() -> None:
+    with pytest.raises(AliasValidationError) as info:
+        validate_bash_syntax("echo \x00")
+
+    assert info.value.code == "INVALID_ALIAS_COMMAND"
+
+
+def test_nul_command_does_not_change_existing_alias(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    service = service_for(path, syntax_checker=validate_bash_syntax)
+    original = service.create_alias("findpy", "find . -name '*.py'")
+    before = path.read_bytes()
+
+    with pytest.raises(AliasValidationError) as info:
+        service.update_alias(original.alias_id, command="echo \x00")
+
+    assert info.value.code == "INVALID_ALIAS_COMMAND"
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (PermissionError("permission denied"), "BASH_VALIDATION_FAILED"),
+        (ValueError("embedded null byte"), "INVALID_ALIAS_COMMAND"),
+    ],
+)
+def test_bash_launch_errors_are_normalized(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    expected_code: str,
+) -> None:
+    def fail_run(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+
+    with pytest.raises(AliasValidationError) as info:
+        validate_bash_syntax("echo ok")
+
+    assert info.value.code == expected_code
+
+
 @pytest.mark.parametrize(
     ("failure", "expected_code"),
     [
         (FileNotFoundError(), "BASH_UNAVAILABLE"),
         (subprocess.TimeoutExpired(cmd="bash", timeout=5), "BASH_VALIDATION_TIMEOUT"),
+        (PermissionError("permission denied"), "BASH_VALIDATION_FAILED"),
     ],
 )
 def test_bash_validation_failure_does_not_update_existing_alias(
@@ -257,7 +481,7 @@ def test_bash_validation_failure_does_not_update_existing_alias(
 ) -> None:
     path = tmp_path / "aliases.json"
     original = service_for(path).create_alias("findpy", "find . -name '*.py'")
-    service = AliasService(AliasStore(path))
+    service = service_for(path, syntax_checker=validate_bash_syntax)
     before = path.read_bytes()
 
     def fail_run(*_args: object, **_kwargs: object) -> None:

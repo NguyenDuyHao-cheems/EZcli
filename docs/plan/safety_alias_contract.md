@@ -133,7 +133,7 @@ Hàm `validate_alias_name(name: str, *, is_system_command: Callable[[str], bool]
 2. Độ dài từ 1 đến 50 ký tự và khớp `^[a-zA-Z0-9_-]+$` (`INVALID_ALIAS_NAME`).
 3. Không trùng danh sách lệnh Linux/Bash cơ bản cố định `RESERVED_LINUX_COMMANDS` (`RESERVED_COMMAND_NAME`):
    `alias`, `apt`, `awk`, `bash`, `cat`, `cd`, `chmod`, `chown`, `cp`, `curl`, `cut`, `dd`, `df`, `du`, `echo`, `env`, `exit`, `export`, `find`, `git`, `grep`, `head`, `history`, `kill`, `less`, `ln`, `ls`, `man`, `mkdir`, `mkfs`, `more`, `mount`, `mv`, `nano`, `passwd`, `ping`, `poweroff`, `ps`, `pwd`, `reboot`, `rm`, `rmdir`, `sed`, `sh`, `shutdown`, `sort`, `ssh`, `su`, `sudo`, `tail`, `tar`, `top`, `touch`, `umount`, `uname`, `uniq`, `vi`, `vim`, `wc`, `wget`, `which`, `whoami`, `xargs`.
-4. Nếu truyền `is_system_command` (ví dụ kiểm tra `shutil.which(name)` trên Linux ở runtime), từ chối thêm khi `is_system_command(name)` trả về `True`. Việc tách `RESERVED_LINUX_COMMANDS` cố định giúp unit test chạy ổn định trên mọi máy (kể cả Windows).
+4. Ngoài danh sách tĩnh, mặc định kiểm tra runtime trên Linux: từ chối tên tìm thấy trên `PATH` hoặc được Bash nhận diện là builtin/keyword. Nếu không thể chạy Bash để kiểm tra, báo lỗi rõ ràng thay vì bỏ qua. Có thể truyền `is_system_command` tường minh để cô lập unit test; cấu hình mặc định của service/store không bỏ qua bước runtime.
 5. `command.strip()` không được rỗng (`EMPTY_ALIAS_COMMAND`).
 6. Với `UC03`, kiểm tra cú pháp Bash bằng `bash -n -c` trước khi lưu; lệnh chỉ
    được phân tích, tuyệt đối không thực thi. Cú pháp sai trả
@@ -157,26 +157,28 @@ Hàm `validate_alias_name(name: str, *, is_system_command: Callable[[str], bool]
 - `delete(alias_name: str) -> bool`
 - `clear_source_history(history_id: str) -> int`: đặt `source_history_id = None` cho các alias trỏ tới bản ghi lịch sử vừa bị xóa (FIFO hoặc xóa tay), trả về số alias đã cập nhật.
 
-BR-05 được áp dụng cả khi xác thực dữ liệu đọc/ghi trong store. Có thể truyền `is_system_command` vào `AliasStore` để kiểm tra các lệnh hệ thống phụ thuộc môi trường; danh sách lệnh Linux cố định luôn được chặn.
+BR-05 được áp dụng cả khi xác thực dữ liệu đọc/ghi trong store. Danh sách lệnh cố định luôn bị chặn; runtime mặc định bổ sung các lệnh hiện có trên `PATH` và Bash builtins/keywords. Vì vậy dữ liệu alias có thể bị từ chối khi chuyển sang môi trường có thêm lệnh hệ thống; lỗi schema không làm sửa hoặc ghi đè tệp cũ.
 
 **`AliasService`** (nghiệp vụ `UC03`):
 
 - `list_aliases() -> list[CommandAlias]`
 - `get_alias(alias_name: str) -> CommandAlias | None`
 - `validate_alias_name(alias_name: str) -> str`
-- `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False) -> CommandAlias`
+- `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`
   - Khi `alias_name` đã tồn tại và `overwrite=False`: ném `AliasAlreadyExistsError` để TUI hiện hộp thoại hỏi ghi đè theo `UC03 5a` và `TC-07`. Nếu người dùng hủy, TUI không gọi lại với `overwrite=True` và tệp đĩa giữ nguyên.
-  - Khi `overwrite=True`: giữ nguyên `alias_id` và `created_at` của alias cũ, chỉ cập nhật `command`, `description`, `source_history_id`, `updated_at`.
-- `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False) -> CommandAlias`
+  - `AliasAlreadyExistsError.confirmation` chứa snapshot ID và `updated_at` của alias được hiển thị. Khi người dùng xác nhận, truyền snapshot này lại qua `confirmation`; service đối chiếu snapshot dưới khóa ghi. Nếu alias đã bị xóa/thay thế/chỉnh sửa trong lúc hộp thoại mở, ném `AliasConfirmationStaleError` và không ghi.
+  - Khi `overwrite=True` với snapshot hợp lệ: giữ nguyên `alias_id` và `created_at` của alias cũ, chỉ cập nhật `command`, `description`, `source_history_id`, `updated_at`. Mốc `updated_at` được tạo trong vùng khóa và luôn lớn hơn phiên bản hiện tại.
+- `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`
   - Định danh bản ghi cần sửa bằng `alias_id`; các trường không truyền giữ nguyên. Truyền `description=None` để xóa mô tả.
-  - Nếu đổi tên thành tên của alias khác và `overwrite=False`, ném `AliasAlreadyExistsError` và không ghi. Nếu `overwrite=True`, thay alias bị trùng bằng bản ghi đang sửa, giữ `alias_id` và `created_at` của bản ghi đang sửa.
+  - Nếu đổi tên thành tên của alias khác và `overwrite=False`, ném `AliasAlreadyExistsError` và không ghi. Snapshot xác nhận gồm cả phiên bản alias nguồn và alias đích; khi `overwrite=True`, cả hai phải còn khớp ngay dưới khóa ghi trước khi thay alias đích bằng bản ghi đang sửa.
 - `delete_alias(alias_id: str) -> None`; ném `AliasNotFoundError` nếu không tìm thấy.
 
 ### 4.4. Phân loại ngoại lệ cho TUI (`DUONG-04`)
 
 - `AliasError(Exception)` (lớp cơ sở cho lỗi nghiệp vụ alias)
-  - `AliasValidationError(AliasError)`: mang `code` (`EMPTY_ALIAS_NAME`, `INVALID_ALIAS_NAME`, `RESERVED_COMMAND_NAME`, `EMPTY_ALIAS_COMMAND`, `INVALID_ALIAS_COMMAND`, `BASH_UNAVAILABLE`, `BASH_VALIDATION_TIMEOUT`) và thông điệp tiếng Việt rõ ràng.
-  - `AliasAlreadyExistsError(AliasError)`: mang `alias_name` để TUI hiển thị *"Tên alias này đã tồn tại. Bạn có muốn ghi đè lên câu lệnh cũ không?"*.
+  - `AliasValidationError(AliasError)`: mang `code` (`EMPTY_ALIAS_NAME`, `INVALID_ALIAS_NAME`, `RESERVED_COMMAND_NAME`, `EMPTY_ALIAS_COMMAND`, `INVALID_ALIAS_COMMAND`, `BASH_UNAVAILABLE`, `BASH_VALIDATION_TIMEOUT`, `BASH_VALIDATION_FAILED`) và thông điệp tiếng Việt rõ ràng.
+  - `AliasAlreadyExistsError(AliasError)`: mang `alias_name` và snapshot `confirmation` để TUI hỏi xác nhận đúng phiên bản đang hiển thị.
+  - `AliasConfirmationStaleError(AliasError)`: xác nhận không còn khớp dữ liệu dưới khóa ghi; yêu cầu người dùng xem lại thay đổi.
   - `AliasNotFoundError(AliasError)`: khi sửa hoặc xóa alias không tồn tại.
 - **Lỗi đọc/ghi tệp JSON hỏng hoặc lỗi quyền ghi (`TC-09`, `UC03 6a`):** Dùng chung lớp ngoại lệ storage với `HA-02` (ví dụ `StorageReadError` / `StorageWriteError` — chốt tên class cụ thể cùng `HA-01`/`HA-02`), giúp TUI giữ ứng dụng chạy tiếp và giữ nguyên tệp cũ trên đĩa.
 

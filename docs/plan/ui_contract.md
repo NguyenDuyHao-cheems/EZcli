@@ -69,9 +69,9 @@ Mở dạng screen riêng bằng `/alias` hoặc `F3`, đóng bằng `Esc`.
 - Danh sách alias: duyệt bằng `↑`/`↓`, hiện `alias_name`, `command`, `description`. Nếu chưa có alias nào thì hiện thông báo danh sách trống và hướng dẫn bấm `N` để tạo mới.
 - Phím thao tác trên danh sách: `N` tạo mới, `E` sửa, `D` xóa (xác nhận `Y`/`N`), `Enter` tăng `request_id` và gọi `prepare_existing_command(alias.command, prompt=f"alias:{alias.alias_name}")` để đưa sang `REVIEW` ở màn hình chính (chụp `context` mới, kiểm tra safety và vẫn bắt buộc xác nhận `BR-01`). Bấm `Esc` đóng màn hình sẽ giữ nguyên trạng thái `IDLE` hoặc `REVIEW` trước đó.
 - Form tạo/sửa (modal): gồm `alias_name`, `command`, `description` (tùy chọn).
-  - Kiểm tra hợp lệ trước khi lưu (`PA02 UC03` bước 5): kiểm tra tên theo `BR-05` và kiểm tra cú pháp câu lệnh Bash (không rỗng, hợp lệ cú pháp). Nếu sai thì báo lỗi ngay trong form và giữ nguyên dữ liệu đang nhập.
+  - Kiểm tra hợp lệ trước khi lưu (`PA02 UC03` bước 5): kiểm tra tên theo `BR-05` (danh sách tĩnh, lệnh trên `PATH` và Bash builtins/keywords ở runtime) và kiểm tra cú pháp câu lệnh Bash (không rỗng, hợp lệ cú pháp). Nếu sai thì báo lỗi ngay trong form và giữ nguyên dữ liệu đang nhập.
   - Lưu thành công: cập nhật danh sách ngay và báo `Tạo alias thành công!` khi tạo mới (hoặc thông báo cập nhật/xóa tương ứng; `PA02 UC03`, `PA04 TC-07`).
-  - Trùng tên alias (khi tạo mới hoặc đổi tên sang một alias khác đang tồn tại): hiện hộp thoại `Tên alias này đã tồn tại. Bạn có muốn ghi đè lên câu lệnh cũ không?`. Bấm `Y` để ghi đè (`overwrite=True`); bấm `N` hoặc `Esc` để hủy, giữ nguyên bản ghi cũ và đưa con trỏ về ô `alias_name` (`PA02 UC03 5a`, `PA04 TC-07`).
+  - Trùng tên alias (khi tạo mới hoặc đổi tên sang một alias khác đang tồn tại): hiện hộp thoại `Tên alias này đã tồn tại. Bạn có muốn ghi đè lên câu lệnh cũ không?`. Khi hỏi service, giữ `AliasAlreadyExistsError.confirmation`; bấm `Y` gọi lại với `overwrite=True` và snapshot đó, bấm `N` hoặc `Esc` hủy và giữ nguyên dữ liệu form. Nếu service báo `AliasConfirmationStaleError`, không ghi đè; tải lại/xem phiên bản hiện tại và yêu cầu xác nhận lại (`PA02 UC03 5a`, `PA04 TC-07`).
 - Lỗi đọc/ghi tệp (`PA02 UC03 6a`, `PA04 TC-09`):
   - `aliases.json` sai cú pháp JSON: báo `Tệp aliases.json sai định dạng JSON.`, không treo app, giữ nguyên tệp cũ trên đĩa, bấm `Esc` về màn hình chính dùng tiếp.
   - Lỗi I/O khi lưu: hiện thông báo lỗi và giữ nguyên dữ liệu người dùng đang nhập trong form.
@@ -100,11 +100,11 @@ TUI chỉ gọi qua tầng service, không tự tạo `HistoryStore` riêng và 
 ### 3.3. `AliasService` (`HANH-04` — Hạnh)
 
 - `list_aliases() -> list[CommandAlias]`: trả danh sách alias; nếu `aliases.json` hỏng thì ném `StorageError` và giữ nguyên tệp (`TC-09`).
-- `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False) -> CommandAlias`: kiểm tra tên theo `BR-05` và cú pháp bằng `bash -n -c` (chỉ phân tích, không thực thi); kiểm tra trùng tên (ném `AliasAlreadyExistsError` khi `overwrite=False`), ghi atomic.
-- `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False) -> CommandAlias`: định danh bản ghi bằng ID; trường bỏ qua giữ nguyên, truyền `description=None` để xóa mô tả. Kiểm tra BR-05 và cú pháp Bash khi có command mới. Nếu đổi tên trùng alias khác, mặc định ném `AliasAlreadyExistsError`; `overwrite=True` thay alias trùng bằng bản ghi đang sửa, giữ ID và ngày tạo của bản ghi đang sửa.
+- `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`: kiểm tra tên theo `BR-05` và cú pháp bằng `bash -n -c` (chỉ phân tích, không thực thi); kiểm tra trùng tên và yêu cầu snapshot xác nhận còn mới trước khi ghi atomic.
+- `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`: định danh bản ghi bằng ID; trường bỏ qua giữ nguyên, truyền `description=None` để xóa mô tả. Kiểm tra BR-05 và cú pháp Bash khi có command mới. Nếu đổi tên trùng alias khác, mặc định ném `AliasAlreadyExistsError`; xác nhận ghi đè đối chiếu phiên bản cả alias nguồn và đích dưới khóa.
 - `delete_alias(alias_id: str) -> None`: xóa alias theo `alias_id`, ném `AliasNotFoundError` nếu không tồn tại.
 - Service dùng `AliasValidationError`, `AliasAlreadyExistsError`, `AliasNotFoundError` (đều kế thừa `AliasError`); lỗi storage tiếp tục truyền lên dưới dạng `StorageError`.
-- Khi người dùng hủy hộp thoại ghi đè (`N`/`Esc`), UI không gọi lại service với `overwrite=True`; bản ghi cũ không đổi.
+- Khi người dùng hủy hộp thoại ghi đè (`N`/`Esc`), UI không gọi lại service với `overwrite=True`; bản ghi cũ không đổi. Lỗi Bash đầu vào/khởi chạy là `AliasValidationError`, nên UI giữ nội dung form và hiển thị thông báo thay vì thoát.
 
 ## 4. Điểm cần nhóm chốt trước Phase 2
 

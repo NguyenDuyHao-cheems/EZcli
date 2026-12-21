@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from fcntl import LOCK_EX, flock
+from functools import lru_cache
 from pathlib import Path
 from typing import Final
 
@@ -126,11 +129,46 @@ def validate_alias_name(
         raise AliasValidationError("INVALID_ALIAS_NAME")
     if name in RESERVED_LINUX_COMMANDS:
         raise AliasValidationError("RESERVED_COMMAND_NAME")
-    if is_system_command is not None and is_system_command(name):
+    checker = is_system_command if is_system_command is not None else _is_linux_command
+    if checker(name):
         raise AliasValidationError("RESERVED_COMMAND_NAME")
     if command is not None and not command.strip():
         raise AliasValidationError("EMPTY_ALIAS_COMMAND")
     return "OK"
+
+
+def _is_linux_command(name: str) -> bool:
+    return shutil.which(name) is not None or name in _bash_command_names()
+
+
+@lru_cache(maxsize=1)
+def _bash_command_names() -> frozenset[str]:
+    try:
+        result = subprocess.run(
+            [
+                "bash",
+                "--noprofile",
+                "--norc",
+                "-c",
+                "compgen -b; compgen -k",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except FileNotFoundError as exc:
+        raise AliasValidationError("BASH_UNAVAILABLE") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise AliasValidationError("BASH_VALIDATION_TIMEOUT") from exc
+    except (OSError, ValueError) as exc:
+        raise AliasValidationError("BASH_VALIDATION_FAILED", str(exc)) from exc
+    if result.returncode != 0:
+        raise AliasValidationError(
+            "BASH_VALIDATION_FAILED",
+            result.stderr.strip() or None,
+        )
+    return frozenset(result.stdout.splitlines())
 
 
 class AliasError(Exception):
@@ -150,6 +188,9 @@ class AliasValidationError(AliasError):
         "INVALID_ALIAS_COMMAND": "Cú pháp câu lệnh Bash không hợp lệ.",
         "BASH_UNAVAILABLE": "Không tìm thấy Bash để kiểm tra cú pháp câu lệnh.",
         "BASH_VALIDATION_TIMEOUT": "Kiểm tra cú pháp câu lệnh Bash đã quá thời gian.",
+        "BASH_VALIDATION_FAILED": (
+            "Không thể khởi chạy Bash để kiểm tra cú pháp câu lệnh."
+        ),
     }
 
     def __init__(self, code: str, detail: str | None = None) -> None:
@@ -160,12 +201,39 @@ class AliasValidationError(AliasError):
         self.code = code
 
 
+@dataclass(frozen=True)
+class AliasConfirmation:
+    """Snapshot of the records shown when an overwrite was requested."""
+
+    alias_name: str
+    target_alias_id: str
+    target_updated_at: datetime
+    source_alias_id: str | None = None
+    source_updated_at: datetime | None = None
+
+
 class AliasAlreadyExistsError(AliasError):
     """Raised when a duplicate alias requires explicit overwrite confirmation."""
 
-    def __init__(self, alias_name: str) -> None:
+    def __init__(
+        self,
+        alias_name: str,
+        confirmation: AliasConfirmation,
+    ) -> None:
         super().__init__(
             "Tên alias này đã tồn tại. Bạn có muốn ghi đè lên câu lệnh cũ không?"
+        )
+        self.alias_name = alias_name
+        self.confirmation = confirmation
+
+
+class AliasConfirmationStaleError(AliasError):
+    """Raised when an alias changed after the user confirmed an overwrite."""
+
+    def __init__(self, alias_name: str) -> None:
+        super().__init__(
+            f"Alias '{alias_name}' đã thay đổi sau khi xác nhận. "
+            "Vui lòng kiểm tra và xác nhận lại."
         )
         self.alias_name = alias_name
 
@@ -423,88 +491,115 @@ class AliasStore:
 
     def upsert(self, alias: CommandAlias) -> CommandAlias:
         self._validate_new_aliases([alias])
-        with self._locked():
-            aliases = self._read_aliases()
-            updated = self._repair_sources(aliases, self._missing_history_ids(aliases))
-            for index, existing in enumerate(updated):
+
+        def replace_by_name(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            for index, existing in enumerate(aliases):
                 if existing.alias_name == alias.alias_name:
-                    updated[index] = alias
+                    aliases[index] = alias
                     break
             else:
-                updated.append(alias)
-            self._validate_new_aliases(updated)
-            self._write_aliases(updated)
+                aliases.append(alias)
+            return aliases
+
+        self.mutate_aliases(replace_by_name)
         return alias
 
     def insert_if_absent(self, alias: CommandAlias) -> bool:
         self._validate_new_aliases([alias])
-        with self._locked():
-            aliases = self._read_aliases()
+        inserted = False
+
+        def insert(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            nonlocal inserted
             if any(item.alias_name == alias.alias_name for item in aliases):
-                return False
-            repaired = self._repair_sources(
-                aliases,
-                self._missing_history_ids(aliases),
-            )
-            updated = [*repaired, alias]
-            self._validate_new_aliases(updated)
-            self._write_aliases(updated)
-            return True
+                raise _AliasAlreadyPresent
+            inserted = True
+            return [*aliases, alias]
+
+        try:
+            self.mutate_aliases(insert)
+        except _AliasAlreadyPresent:
+            return False
+        return inserted
 
     def upsert_preserving_identity(self, alias: CommandAlias) -> CommandAlias:
         self._validate_new_aliases([alias])
-        with self._locked():
-            aliases = self._read_aliases()
-            updated = self._repair_sources(
-                aliases,
-                self._missing_history_ids(aliases),
-            )
-            saved = alias
-            for index, existing in enumerate(updated):
+        saved = alias
+
+        def upsert(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            nonlocal saved
+            for index, existing in enumerate(aliases):
                 if existing.alias_name == alias.alias_name:
+                    now = datetime.now().astimezone()
+                    if now <= existing.updated_at:
+                        now = existing.updated_at + timedelta(microseconds=1)
                     saved = replace(
                         alias,
                         alias_id=existing.alias_id,
                         created_at=existing.created_at,
+                        updated_at=now,
                     )
-                    updated[index] = saved
+                    aliases[index] = saved
                     break
             else:
-                updated.append(alias)
-            self._validate_new_aliases(updated)
-            self._write_aliases(updated)
+                aliases.append(alias)
+            return aliases
+
+        self.mutate_aliases(upsert)
         return saved
 
     def mutate_aliases(
         self,
         mutation: Callable[[list[CommandAlias]], list[CommandAlias]],
     ) -> list[CommandAlias]:
+        return self._mutate_aliases(mutation, repair_before_mutation=True)
+
+    def _mutate_aliases(
+        self,
+        mutation: Callable[[list[CommandAlias]], list[CommandAlias]],
+        *,
+        repair_before_mutation: bool,
+    ) -> list[CommandAlias]:
         with self._locked():
             aliases = self._read_aliases()
-            repaired = self._repair_sources(
-                aliases,
-                self._missing_history_ids(aliases),
+            working = (
+                self._repair_sources(aliases, self._missing_history_ids(aliases))
+                if repair_before_mutation
+                else aliases
             )
-            updated = mutation(repaired)
+            updated = mutation(working)
+            if not repair_before_mutation:
+                updated = self._repair_sources(
+                    updated,
+                    self._missing_history_ids(updated),
+                )
             self._validate_new_aliases(updated)
-            self._write_aliases(updated)
+            if updated != aliases:
+                self._write_aliases(updated)
             return updated
 
     def delete(self, alias_name: str) -> bool:
-        with self._locked():
-            aliases = self._read_aliases()
-            repaired = self._repair_sources(aliases, self._missing_history_ids(aliases))
-            remaining = [alias for alias in repaired if alias.alias_name != alias_name]
-            if remaining != aliases:
-                self._write_aliases(remaining)
-            return len(remaining) != len(aliases)
+        deleted = False
+
+        def remove(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            nonlocal deleted
+            remaining = [alias for alias in aliases if alias.alias_name != alias_name]
+            deleted = len(remaining) != len(aliases)
+            return remaining
+
+        self.mutate_aliases(remove)
+        return deleted
 
     def clear_source_history(self, history_id: str) -> int:
-        with self._locked():
-            aliases = self._read_aliases()
+        changed = 0
+
+        def clear(aliases: list[CommandAlias]) -> list[CommandAlias]:
+            nonlocal changed
             changed = sum(alias.source_history_id == history_id for alias in aliases)
-            missing_ids = self._missing_history_ids(aliases)
-            updated = self._repair_sources(aliases, missing_ids | {history_id})
-            if updated != aliases:
-                self._write_aliases(updated)
-            return changed
+            return self._repair_sources(aliases, {history_id})
+
+        self._mutate_aliases(clear, repair_before_mutation=False)
+        return changed
+
+
+class _AliasAlreadyPresent(Exception):
+    """Internal control flow for an insert that must not write on collision."""
