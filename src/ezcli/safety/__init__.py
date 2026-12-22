@@ -7,10 +7,15 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from ezcli.domain.models import RuleMatch, SafetyLevel, SafetyResult, SafetyRule
+from ezcli.safety.alias_service import AliasService, validate_bash_syntax
 from ezcli.safety.aliases import (
     ALIASES_FILENAME,
     RESERVED_LINUX_COMMANDS,
+    AliasAlreadyExistsError,
+    AliasConfirmation,
+    AliasConfirmationStaleError,
     AliasError,
+    AliasNotFoundError,
     AliasStore,
     AliasValidationError,
     validate_alias_name,
@@ -31,12 +36,18 @@ __all__ = [
     "ALIASES_FILENAME",
     "RESERVED_LINUX_COMMANDS",
     "AliasError",
+    "AliasAlreadyExistsError",
+    "AliasConfirmation",
+    "AliasConfirmationStaleError",
+    "AliasNotFoundError",
     "AliasStore",
+    "AliasService",
     "AliasValidationError",
     "SafetyRuleStore",
     "check_command",
     "validate_alias_name",
     "validate_aliases",
+    "validate_bash_syntax",
     "validate_safety_rules",
 ]
 

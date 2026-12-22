@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+import ezcli.safety.aliases as aliases_module
 from ezcli.domain.models import CommandAlias
 from ezcli.safety.aliases import (
     AliasStore,
@@ -120,6 +122,28 @@ def test_schema_invalid_alias_file_is_preserved(tmp_path: Path) -> None:
     assert path.read_bytes() == invalid
 
 
+def test_load_and_mutate_other_alias_when_name_is_now_a_runtime_command(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    legacy = make_alias(name="printf")
+    other = make_alias(
+        name="findlog",
+        alias_id="5f7a9db3-4e6a-4c8d-af20-579bdf246801",
+    )
+    path.write_text(
+        json.dumps(
+            [aliases_module.alias_to_dict(legacy), aliases_module.alias_to_dict(other)]
+        ),
+        encoding="utf-8",
+    )
+    store = AliasStore(path, is_system_command=lambda name: name == "printf")
+
+    assert store.load() == [legacy, other]
+    assert store.delete("findlog")
+    assert store.load() == [legacy]
+
+
 @pytest.mark.parametrize(
     ("name", "command", "expected"),
     [
@@ -169,6 +193,20 @@ def test_upsert_insert_replace_and_delete(tmp_path: Path) -> None:
     assert store.load() == []
 
 
+def test_insert_if_absent_duplicate_does_not_write(tmp_path: Path) -> None:
+    store = AliasStore(tmp_path / "aliases.json")
+    original = make_alias()
+    store.save([original])
+    before = store.path.read_bytes()
+
+    duplicate = make_alias(
+        alias_id="4e6f8ca2-3d5f-4b7c-9e1f-468ace135790",
+    )
+
+    assert store.insert_if_absent(duplicate) is False
+    assert store.path.read_bytes() == before
+
+
 def test_duplicate_alias_name_is_rejected(tmp_path: Path) -> None:
     store = AliasStore(tmp_path / "aliases.json")
     store.save([make_alias()])
@@ -192,6 +230,29 @@ def test_alias_store_rejects_reserved_names(tmp_path: Path) -> None:
         with pytest.raises(StorageValidationError) as info:
             store.save([make_alias(name=name)])
         assert info.value.code is StorageErrorCode.SCHEMA_INVALID
+
+
+def test_alias_name_rejects_runtime_bash_builtin() -> None:
+    with pytest.raises(AliasValidationError) as info:
+        validate_alias_name("printf")
+
+    assert info.value.code == "RESERVED_COMMAND_NAME"
+
+
+def test_alias_name_rejects_runtime_path_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/usr/bin/runtime-tool" if name == "runtime-tool" else None,
+    )
+    monkeypatch.setattr(aliases_module, "_bash_command_names", lambda: frozenset())
+
+    with pytest.raises(AliasValidationError) as info:
+        validate_alias_name("runtime-tool")
+
+    assert info.value.code == "RESERVED_COMMAND_NAME"
 
 
 def test_save_rejects_source_history_id_missing_from_history(
