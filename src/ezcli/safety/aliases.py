@@ -543,21 +543,16 @@ class AliasStore:
         return alias
 
     def insert_if_absent(self, alias: CommandAlias) -> bool:
-        self._validate_new_aliases([alias])
-        inserted = False
-
         def insert(aliases: list[CommandAlias]) -> list[CommandAlias]:
-            nonlocal inserted
             if any(item.alias_name == alias.alias_name for item in aliases):
                 raise _AliasAlreadyPresent
-            inserted = True
             return [*aliases, alias]
 
         try:
             self.mutate_aliases(insert)
         except _AliasAlreadyPresent:
             return False
-        return inserted
+        return True
 
     def upsert_preserving_identity(self, alias: CommandAlias) -> CommandAlias:
         self._validate_new_aliases([alias])
@@ -589,11 +584,22 @@ class AliasStore:
         self,
         mutation: Callable[[list[CommandAlias]], list[CommandAlias]],
     ) -> list[CommandAlias]:
+        return self.mutate_aliases_with_snapshot(lambda aliases, _: mutation(aliases))
+
+    def mutate_aliases_with_snapshot(
+        self,
+        mutation: Callable[
+            [list[CommandAlias], Sequence[CommandAlias]], list[CommandAlias]
+        ],
+    ) -> list[CommandAlias]:
+        """Pass both the repaired aliases and their persisted versions under lock."""
         return self._mutate_aliases(mutation, repair_before_mutation=True)
 
     def _mutate_aliases(
         self,
-        mutation: Callable[[list[CommandAlias]], list[CommandAlias]],
+        mutation: Callable[
+            [list[CommandAlias], Sequence[CommandAlias]], list[CommandAlias]
+        ],
         *,
         repair_before_mutation: bool,
     ) -> list[CommandAlias]:
@@ -604,7 +610,7 @@ class AliasStore:
                 if repair_before_mutation
                 else aliases
             )
-            updated = mutation(working)
+            updated = mutation(working, tuple(aliases))
             if not repair_before_mutation:
                 updated = self._repair_sources(
                     updated,
@@ -631,7 +637,9 @@ class AliasStore:
     def clear_source_history(self, history_id: str) -> int:
         changed = 0
 
-        def clear(aliases: list[CommandAlias]) -> list[CommandAlias]:
+        def clear(
+            aliases: list[CommandAlias], _: Sequence[CommandAlias]
+        ) -> list[CommandAlias]:
             nonlocal changed
             changed = sum(alias.source_history_id == history_id for alias in aliases)
             return self._repair_sources(aliases, {history_id})

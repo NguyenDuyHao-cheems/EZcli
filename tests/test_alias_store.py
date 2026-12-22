@@ -193,14 +193,22 @@ def test_upsert_insert_replace_and_delete(tmp_path: Path) -> None:
     assert store.load() == []
 
 
-def test_insert_if_absent_duplicate_does_not_write(tmp_path: Path) -> None:
-    store = AliasStore(tmp_path / "aliases.json")
+@pytest.mark.parametrize(
+    "source_history_id", [None, "a3f1c8e2-4b7d-4e1a-9f32-112233445566"]
+)
+def test_insert_if_absent_duplicate_does_not_write(
+    tmp_path: Path, source_history_id: str | None
+) -> None:
+    store = AliasStore(
+        tmp_path / "aliases.json", history_path=tmp_path / "history.json"
+    )
     original = make_alias()
     store.save([original])
     before = store.path.read_bytes()
 
     duplicate = make_alias(
         alias_id="4e6f8ca2-3d5f-4b7c-9e1f-468ace135790",
+        source_history_id=source_history_id,
     )
 
     assert store.insert_if_absent(duplicate) is False

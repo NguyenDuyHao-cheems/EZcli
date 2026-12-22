@@ -36,6 +36,7 @@ from ezcli.tui import (
     OLLAMA_UNAVAILABLE_MESSAGE,
     ConfirmScreen,
     EZcliApp,
+    HistoryScreen,
     ModifyScreen,
     UIState,
 )
@@ -792,7 +793,7 @@ def test_confirm_screen_default_focus_on_cancel_makes_enter_safe(
 def test_history_command_surfaces_malformed_json_error_without_crashing(
     tmp_path: Path,
 ) -> None:
-    """Corrupt history file shows an error in TUI instead of crashing."""
+    """Corrupt history file shows an error in HistoryScreen instead of crashing."""
 
     async def _test() -> None:
         bad_history = tmp_path / "bad_history.json"
@@ -802,11 +803,13 @@ def test_history_command_surfaces_malformed_json_error_without_crashing(
                 history_recorder=_recorder(tmp_path, "bad_history.json")
             ),
         )
-        async with app.run_test():
+        async with app.run_test() as pilot:
             app._handle_generation("/history")
-            result_text = str(app.query_one("#result", Static).content)
+            await pilot.pause()
+            assert isinstance(app.screen, HistoryScreen)
+            status_text = str(app.screen.query_one("#history-status", Static).content)
             assert app.is_running
-            assert "Không thể đọc lịch sử" in result_text
+            assert "Không thể đọc lịch sử" in status_text
             assert bad_history.read_text(encoding="utf-8") == "{broken"
 
     asyncio.run(_test())
@@ -842,11 +845,13 @@ def test_history_command_with_brackets_renders_without_markup_error(
             ),
         )
         app = EZcliApp(service=CommandService(history_recorder=recorder))
-        async with app.run_test():
+        async with app.run_test() as pilot:
             app._handle_generation("/history")
-            result_text = str(app.query_one("#result", Static).content)
-            assert "[1]" in result_text
-            assert "[ -f a.txt ] && echo [ok]" in result_text
+            await pilot.pause()
+            assert isinstance(app.screen, HistoryScreen)
+            detail_text = str(app.screen.query_one("#history-detail", Static).content)
+            assert "check file [a]" in detail_text
+            assert "[ -f a.txt ] && echo [ok]" in detail_text
 
     asyncio.run(_test())
 
