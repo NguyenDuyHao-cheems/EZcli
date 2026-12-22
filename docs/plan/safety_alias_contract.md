@@ -133,7 +133,7 @@ Hàm `validate_alias_name(name: str, *, is_system_command: Callable[[str], bool]
 2. Độ dài từ 1 đến 50 ký tự và khớp `^[a-zA-Z0-9_-]+$` (`INVALID_ALIAS_NAME`).
 3. Không trùng danh sách lệnh Linux/Bash cơ bản cố định `RESERVED_LINUX_COMMANDS` (`RESERVED_COMMAND_NAME`):
    `alias`, `apt`, `awk`, `bash`, `cat`, `cd`, `chmod`, `chown`, `cp`, `curl`, `cut`, `dd`, `df`, `du`, `echo`, `env`, `exit`, `export`, `find`, `git`, `grep`, `head`, `history`, `kill`, `less`, `ln`, `ls`, `man`, `mkdir`, `mkfs`, `more`, `mount`, `mv`, `nano`, `passwd`, `ping`, `poweroff`, `ps`, `pwd`, `reboot`, `rm`, `rmdir`, `sed`, `sh`, `shutdown`, `sort`, `ssh`, `su`, `sudo`, `tail`, `tar`, `top`, `touch`, `umount`, `uname`, `uniq`, `vi`, `vim`, `wc`, `wget`, `which`, `whoami`, `xargs`.
-4. Ngoài danh sách tĩnh, mặc định kiểm tra runtime trên Linux: từ chối tên tìm thấy trên `PATH` hoặc được Bash nhận diện là builtin/keyword. Nếu không thể chạy Bash để kiểm tra, báo lỗi rõ ràng thay vì bỏ qua. Có thể truyền `is_system_command` tường minh để cô lập unit test; cấu hình mặc định của service/store không bỏ qua bước runtime.
+4. Ngoài danh sách tĩnh, khi tạo alias hoặc đổi tên, mặc định kiểm tra runtime trên Linux: từ chối tên tìm thấy trên `PATH` hoặc được Bash nhận diện là builtin/keyword. Không áp dụng kiểm tra môi trường khi đọc alias cũ hoặc sửa trường khác. Nếu không thể chạy Bash để kiểm tra, báo lỗi rõ ràng thay vì bỏ qua. Có thể truyền `is_system_command` tường minh để cô lập unit test; cấu hình mặc định của service/store không bỏ qua bước runtime cho tên mới.
 5. `command.strip()` không được rỗng (`EMPTY_ALIAS_COMMAND`).
 6. Với `UC03`, kiểm tra cú pháp Bash bằng `bash -n -c` trước khi lưu; lệnh chỉ
    được phân tích, tuyệt đối không thực thi. Cú pháp sai trả
@@ -157,7 +157,7 @@ Hàm `validate_alias_name(name: str, *, is_system_command: Callable[[str], bool]
 - `delete(alias_name: str) -> bool`
 - `clear_source_history(history_id: str) -> int`: đặt `source_history_id = None` cho các alias trỏ tới bản ghi lịch sử vừa bị xóa (FIFO hoặc xóa tay), trả về số alias đã cập nhật.
 
-BR-05 được áp dụng cả khi xác thực dữ liệu đọc/ghi trong store. Danh sách lệnh cố định luôn bị chặn; runtime mặc định bổ sung các lệnh hiện có trên `PATH` và Bash builtins/keywords. Vì vậy dữ liệu alias có thể bị từ chối khi chuyển sang môi trường có thêm lệnh hệ thống; lỗi schema không làm sửa hoặc ghi đè tệp cũ.
+Schema đọc kiểm tra định dạng, tính duy nhất, trường bắt buộc và danh sách lệnh cố định; kiểm tra runtime `PATH`/Bash builtins chỉ chạy khi tạo alias hoặc đổi tên. Nhờ vậy, alias cũ không thành lỗi schema khi môi trường có thêm lệnh hệ thống và các alias khác vẫn quản lý được. Từ chối một mutation (ví dụ tham chiếu history không hợp lệ hoặc xác nhận đã cũ) không tạo `aliases.json` nếu tệp chưa tồn tại.
 
 **`AliasService`** (nghiệp vụ `UC03`):
 
@@ -166,7 +166,7 @@ BR-05 được áp dụng cả khi xác thực dữ liệu đọc/ghi trong stor
 - `validate_alias_name(alias_name: str) -> str`
 - `create_alias(alias_name: str, command: str, description: str | None = None, source_history_id: str | None = None, *, overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`
   - Khi `alias_name` đã tồn tại và `overwrite=False`: ném `AliasAlreadyExistsError` để TUI hiện hộp thoại hỏi ghi đè theo `UC03 5a` và `TC-07`. Nếu người dùng hủy, TUI không gọi lại với `overwrite=True` và tệp đĩa giữ nguyên.
-  - `AliasAlreadyExistsError.confirmation` chứa snapshot ID và `updated_at` của alias được hiển thị. Khi người dùng xác nhận, truyền snapshot này lại qua `confirmation`; service đối chiếu snapshot dưới khóa ghi. Nếu alias đã bị xóa/thay thế/chỉnh sửa trong lúc hộp thoại mở, ném `AliasConfirmationStaleError` và không ghi.
+  - `AliasAlreadyExistsError.confirmation` chứa snapshot nội dung đầy đủ của alias được hiển thị (gồm ID, tên, command, metadata và timestamp). Khi người dùng xác nhận, truyền snapshot này lại qua `confirmation`; service đối chiếu snapshot dưới khóa ghi. Nếu alias đã bị xóa/thay thế/chỉnh sửa trong lúc hộp thoại mở, kể cả khi ID và `updated_at` không đổi, ném `AliasConfirmationStaleError` và không ghi.
   - Khi `overwrite=True` với snapshot hợp lệ: giữ nguyên `alias_id` và `created_at` của alias cũ, chỉ cập nhật `command`, `description`, `source_history_id`, `updated_at`. Mốc `updated_at` được tạo trong vùng khóa và luôn lớn hơn phiên bản hiện tại.
 - `update_alias(alias_id: str, *, alias_name: str | None = None, command: str | None = None, description: str | None = ..., overwrite: bool = False, confirmation: AliasConfirmation | None = None) -> CommandAlias`
   - Định danh bản ghi cần sửa bằng `alias_id`; các trường không truyền giữ nguyên. Truyền `description=None` để xóa mô tả.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
@@ -36,6 +37,7 @@ def validate_bash_syntax(command: str) -> None:
             capture_output=True,
             text=True,
             timeout=5,
+            env={"PATH": os.defpath},
         )
     except FileNotFoundError as exc:
         raise AliasValidationError("BASH_UNAVAILABLE") from exc
@@ -89,7 +91,11 @@ class AliasService:
         overwrite: bool = False,
         confirmation: AliasConfirmation | None = None,
     ) -> CommandAlias:
-        self._store.validate_name(alias_name, command)
+        self._store.validate_name(
+            alias_name,
+            command,
+            check_system_command=False,
+        )
         self._syntax_checker(command)
 
         new_alias_id = str(uuid4())
@@ -106,6 +112,7 @@ class AliasService:
             if index is None:
                 if confirmation is not None:
                     raise AliasConfirmationStaleError(alias_name)
+                self._store.validate_name(alias_name, command)
                 now = datetime.now().astimezone()
                 aliases.append(
                     CommandAlias(
@@ -128,6 +135,7 @@ class AliasService:
                         alias_name=alias_name,
                         target_alias_id=existing.alias_id,
                         target_updated_at=existing.updated_at,
+                        target_snapshot=existing,
                     ),
                 )
             if not self._matches_confirmation(
@@ -160,7 +168,7 @@ class AliasService:
         confirmation: AliasConfirmation | None = None,
     ) -> CommandAlias:
         if alias_name is not None:
-            self._store.validate_name(alias_name)
+            self._store.validate_name(alias_name, check_system_command=False)
         if command is not None:
             if not command.strip():
                 raise AliasValidationError("EMPTY_ALIAS_COMMAND")
@@ -177,7 +185,8 @@ class AliasService:
             current = aliases[index]
             updated_name = alias_name if alias_name is not None else current.alias_name
             updated_command = command if command is not None else current.command
-            self._store.validate_name(updated_name, updated_command)
+            if updated_name != current.alias_name:
+                self._store.validate_name(updated_name, updated_command)
             conflicting = next(
                 (
                     i
@@ -196,6 +205,8 @@ class AliasService:
                             target_updated_at=aliases[conflicting].updated_at,
                             source_alias_id=current.alias_id,
                             source_updated_at=current.updated_at,
+                            target_snapshot=aliases[conflicting],
+                            source_snapshot=current,
                         ),
                     )
                 if not self._matches_confirmation(
@@ -241,10 +252,12 @@ class AliasService:
             confirmation.alias_name == alias_name
             and confirmation.target_alias_id == target.alias_id
             and confirmation.target_updated_at == target.updated_at
+            and confirmation.target_snapshot == target
             and confirmation.source_alias_id
             == (source.alias_id if source is not None else None)
             and confirmation.source_updated_at
             == (source.updated_at if source is not None else None)
+            and confirmation.source_snapshot == source
         )
 
     def delete_alias(self, alias_id: str) -> None:

@@ -18,6 +18,7 @@ from typing import Final
 from ezcli.domain.models import CommandAlias
 from ezcli.storage.errors import (
     StorageErrorCode,
+    StorageReadError,
     StorageValidationError,
     StorageWriteError,
 )
@@ -121,6 +122,7 @@ def validate_alias_name(
     command: str | None = None,
     *,
     is_system_command: Callable[[str], bool] | None = None,
+    check_system_command: bool = True,
 ) -> str:
     """Validate BR-05 and return a success code."""
     if not name.strip():
@@ -129,9 +131,12 @@ def validate_alias_name(
         raise AliasValidationError("INVALID_ALIAS_NAME")
     if name in RESERVED_LINUX_COMMANDS:
         raise AliasValidationError("RESERVED_COMMAND_NAME")
-    checker = is_system_command if is_system_command is not None else _is_linux_command
-    if checker(name):
-        raise AliasValidationError("RESERVED_COMMAND_NAME")
+    if check_system_command:
+        checker = (
+            is_system_command if is_system_command is not None else _is_linux_command
+        )
+        if checker(name):
+            raise AliasValidationError("RESERVED_COMMAND_NAME")
     if command is not None and not command.strip():
         raise AliasValidationError("EMPTY_ALIAS_COMMAND")
     return "OK"
@@ -156,6 +161,7 @@ def _bash_command_names() -> frozenset[str]:
             capture_output=True,
             text=True,
             timeout=5,
+            env={"PATH": os.defpath},
         )
     except FileNotFoundError as exc:
         raise AliasValidationError("BASH_UNAVAILABLE") from exc
@@ -210,6 +216,8 @@ class AliasConfirmation:
     target_updated_at: datetime
     source_alias_id: str | None = None
     source_updated_at: datetime | None = None
+    target_snapshot: CommandAlias | None = None
+    source_snapshot: CommandAlias | None = None
 
 
 class AliasAlreadyExistsError(AliasError):
@@ -286,10 +294,8 @@ def alias_from_dict(data: dict[str, JsonValue]) -> CommandAlias:
 
 def validate_aliases(
     data: JsonValue,
-    *,
-    is_system_command: Callable[[str], bool] | None = None,
 ) -> None:
-    """Validate aliases.json against the PA03 schema and BR-05."""
+    """Validate aliases.json schema and stable reserved command names."""
     items = require_array(data, "aliases")
     seen_ids: set[str] = set()
     seen_names: set[str] = set()
@@ -326,14 +332,8 @@ def validate_aliases(
         command = item["command"]
         if not isinstance(command, str) or not command.strip():
             violation(f"{where}.command: must be a non-empty string")
-        try:
-            validate_alias_name(
-                alias_name,
-                command,
-                is_system_command=is_system_command,
-            )
-        except AliasValidationError as ex:
-            violation(f"{where}: BR-05 validation failed ({ex.code})")
+        if alias_name in RESERVED_LINUX_COMMANDS:
+            violation(f"{where}: BR-05 validation failed (RESERVED_COMMAND_NAME)")
 
         description = item["description"]
         if description is not None and not isinstance(description, str):
@@ -431,18 +431,32 @@ class AliasStore:
         }
         return referenced_ids - self._history_ids() if referenced_ids else set()
 
-    def _read_aliases(self) -> list[CommandAlias]:
-        raw = self._json_store.load(
-            self.path,
-            default_factory=lambda: [],
-            validate=self._validate_aliases,
-        )
+    def _read_aliases(self, *, create_missing: bool = True) -> list[CommandAlias]:
+        if create_missing:
+            raw = self._json_store.load(
+                self.path,
+                default_factory=lambda: [],
+                validate=self._validate_aliases,
+            )
+        else:
+            raw = self._json_store.load_existing(
+                self.path,
+                validate=self._validate_aliases,
+            )
+            if raw is None:
+                return []
         assert isinstance(raw, list)
         return [alias_from_dict(item) for item in raw if isinstance(item, dict)]
 
     def save(self, aliases: Sequence[CommandAlias]) -> None:
-        self._validate_new_aliases(aliases)
         with self._locked():
+            try:
+                existing = self._read_aliases(create_missing=False)
+            except (StorageReadError, StorageValidationError):
+                existing = None
+            self._validate_new_aliases(aliases)
+            if existing is not None:
+                self._validate_changed_names(existing, aliases)
             self._write_aliases(aliases)
 
     def _validate_new_aliases(self, aliases: Sequence[CommandAlias]) -> None:
@@ -459,6 +473,23 @@ class AliasStore:
                 + ", ".join(sorted(missing_ids)),
             )
 
+    def _validate_changed_names(
+        self,
+        existing: Sequence[CommandAlias],
+        updated: Sequence[CommandAlias],
+    ) -> None:
+        existing_names = {alias.alias_id: alias.alias_name for alias in existing}
+        for alias in updated:
+            if existing_names.get(alias.alias_id) != alias.alias_name:
+                try:
+                    self.validate_name(alias.alias_name)
+                except AliasValidationError as ex:
+                    raise StorageValidationError(
+                        StorageErrorCode.SCHEMA_INVALID,
+                        self.path,
+                        f"alias name failed BR-05 validation ({ex.code})",
+                    ) from ex
+
     def _write_aliases(self, aliases: Sequence[CommandAlias]) -> None:
         payload: list[JsonValue] = [alias_to_dict(alias) for alias in aliases]
         self._json_store.write(
@@ -468,13 +499,20 @@ class AliasStore:
         )
 
     def _validate_aliases(self, data: JsonValue) -> None:
-        validate_aliases(data, is_system_command=self._is_system_command)
+        validate_aliases(data)
 
-    def validate_name(self, alias_name: str, command: str | None = None) -> str:
+    def validate_name(
+        self,
+        alias_name: str,
+        command: str | None = None,
+        *,
+        check_system_command: bool = True,
+    ) -> str:
         return validate_alias_name(
             alias_name,
             command,
             is_system_command=self._is_system_command,
+            check_system_command=check_system_command,
         )
 
     def _history_ids(self) -> set[str]:
@@ -560,7 +598,7 @@ class AliasStore:
         repair_before_mutation: bool,
     ) -> list[CommandAlias]:
         with self._locked():
-            aliases = self._read_aliases()
+            aliases = self._read_aliases(create_missing=False)
             working = (
                 self._repair_sources(aliases, self._missing_history_ids(aliases))
                 if repair_before_mutation
@@ -573,6 +611,7 @@ class AliasStore:
                     self._missing_history_ids(updated),
                 )
             self._validate_new_aliases(updated)
+            self._validate_changed_names(aliases, updated)
             if updated != aliases:
                 self._write_aliases(updated)
             return updated

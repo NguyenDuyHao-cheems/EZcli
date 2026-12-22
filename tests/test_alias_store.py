@@ -122,6 +122,28 @@ def test_schema_invalid_alias_file_is_preserved(tmp_path: Path) -> None:
     assert path.read_bytes() == invalid
 
 
+def test_load_and_mutate_other_alias_when_name_is_now_a_runtime_command(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    legacy = make_alias(name="printf")
+    other = make_alias(
+        name="findlog",
+        alias_id="5f7a9db3-4e6a-4c8d-af20-579bdf246801",
+    )
+    path.write_text(
+        json.dumps(
+            [aliases_module.alias_to_dict(legacy), aliases_module.alias_to_dict(other)]
+        ),
+        encoding="utf-8",
+    )
+    store = AliasStore(path, is_system_command=lambda name: name == "printf")
+
+    assert store.load() == [legacy, other]
+    assert store.delete("findlog")
+    assert store.load() == [legacy]
+
+
 @pytest.mark.parametrize(
     ("name", "command", "expected"),
     [

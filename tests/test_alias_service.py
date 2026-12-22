@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import ezcli.safety.aliases as aliases_module
 from ezcli.domain.models import CommandAlias
 from ezcli.safety import (
     AliasAlreadyExistsError,
@@ -20,6 +23,7 @@ from ezcli.safety import (
     AliasValidationError,
     validate_bash_syntax,
 )
+from ezcli.storage import StorageErrorCode, StorageValidationError
 
 
 def service_for(
@@ -228,6 +232,97 @@ def test_stale_create_confirmation_rejects_modified_same_alias(
     assert first_session.get_alias("findpy") == changed
 
 
+def test_stale_create_confirmation_rejects_upsert_with_unchanged_timestamp(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    store = AliasStore(path, is_system_command=lambda _name: False)
+    service = AliasService(store, syntax_checker=lambda _command: None)
+    original = service.create_alias("findpy", "find . -name '*.py'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        service.create_alias("findpy", "find . -name '*.txt'")
+
+    changed = replace(original, command="find . -name '*.log'")
+    store.upsert(changed)
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        service.create_alias(
+            "findpy",
+            "find . -name '*.txt'",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert path.read_bytes() == before
+    assert service.get_alias("findpy") == changed
+
+
+def test_update_existing_alias_when_name_is_now_a_runtime_command(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    initial_store = AliasStore(path, is_system_command=lambda _name: False)
+    initial_service = AliasService(initial_store, syntax_checker=lambda _command: None)
+    original = initial_service.create_alias("findpy", "find . -name '*.py'")
+
+    store = AliasStore(path, is_system_command=lambda name: name == "findpy")
+    service = AliasService(store, syntax_checker=lambda _command: None)
+
+    updated = service.update_alias(
+        original.alias_id,
+        command="find . -name '*.log'",
+    )
+
+    assert updated.alias_name == "findpy"
+    assert updated.command == "find . -name '*.log'"
+
+
+def test_stale_confirmation_does_not_create_missing_alias_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    service = service_for(path)
+    service.create_alias("findpy", "find . -name '*.py'")
+
+    with pytest.raises(AliasAlreadyExistsError) as info:
+        service.create_alias("findpy", "find . -name '*.txt'")
+
+    path.unlink()
+    with pytest.raises(AliasConfirmationStaleError):
+        service.create_alias(
+            "findpy",
+            "find . -name '*.txt'",
+            overwrite=True,
+            confirmation=info.value.confirmation,
+        )
+
+    assert not path.exists()
+
+
+def test_invalid_history_reference_does_not_create_missing_alias_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    store = AliasStore(
+        path,
+        history_path=tmp_path / "history.json",
+        is_system_command=lambda _name: False,
+    )
+    service = AliasService(store, syntax_checker=lambda _command: None)
+
+    with pytest.raises(StorageValidationError) as info:
+        service.create_alias(
+            "findpy",
+            "find . -name '*.py'",
+            source_history_id="b4a2d9f3-5c8e-4f2b-8a43-223344556677",
+        )
+
+    assert info.value.code is StorageErrorCode.FK_MISSING
+    assert not path.exists()
+
+
 def test_create_overwrite_requires_a_confirmation_snapshot(tmp_path: Path) -> None:
     path = tmp_path / "aliases.json"
     service = service_for(path)
@@ -380,6 +475,7 @@ def test_bash_validation_uses_syntax_only_mode(
         capture_output: bool,
         text: bool,
         timeout: int,
+        env: dict[str, str],
     ) -> SimpleNamespace:
         captured.update(
             args=args,
@@ -387,6 +483,7 @@ def test_bash_validation_uses_syntax_only_mode(
             capture_output=capture_output,
             text=text,
             timeout=timeout,
+            env=env,
         )
         return SimpleNamespace(returncode=0, stderr="")
 
@@ -400,7 +497,30 @@ def test_bash_validation_uses_syntax_only_mode(
         "capture_output": True,
         "text": True,
         "timeout": 5,
+        "env": {"PATH": os.defpath},
     }
+
+
+def test_bash_builtin_probe_does_not_inherit_bash_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run(*_args: object, **kwargs: object) -> SimpleNamespace:
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stderr="", stdout="printf\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    aliases_module._bash_command_names.cache_clear()
+    try:
+        assert aliases_module._bash_command_names() == frozenset({"printf"})
+    finally:
+        aliases_module._bash_command_names.cache_clear()
+
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env == {"PATH": os.defpath}
+    assert "BASH_ENV" not in env
 
 
 def test_invalid_bash_syntax_raises_validation_error(
