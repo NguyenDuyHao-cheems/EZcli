@@ -30,8 +30,42 @@ from ezcli.domain.models import (
     SafetyLevel,
 )
 from ezcli.plugins import handle_plugin_command
-from ezcli.storage import HistoryEntryView, StorageError
+from ezcli.storage import (
+    HistoryEntryView,
+    HistoryRecord,
+    HistoryService,
+    StorageError,
+)
 from ezcli.tui.commands import SLASH_COMMANDS
+from ezcli.tui.history_screen import (
+    EMPTY_HISTORY_MESSAGE,
+    NO_MATCH_HISTORY_MESSAGE,
+    HistoryScreen,
+    format_history_detail,
+    format_history_row,
+)
+
+__all__ = [
+    "CommandOptionList",
+    "CommandSelected",
+    "ConfirmScreen",
+    "EMPTY_HISTORY_MESSAGE",
+    "EZcliApp",
+    "HistoryScreen",
+    "ModifyScreen",
+    "NO_MATCH_HISTORY_MESSAGE",
+    "OLLAMA_UNAVAILABLE_MESSAGE",
+    "PromptSubmitted",
+    "PromptTextArea",
+    "UIState",
+    "format_history_detail",
+    "format_history_row",
+    "format_llm_error",
+    "get_command_list",
+    "handle_history_command",
+    "run",
+    "should_show_command_menu",
+]
 
 SLASH_PREFIX_RE = re.compile(r"/\S*")
 
@@ -39,7 +73,9 @@ OLLAMA_UNAVAILABLE_MESSAGE = (
     "Không thể kết nối đến dịch vụ Ollama. Vui lòng kiểm tra tiến trình trên máy."
 )
 
-_DEFAULT_ACTIONS_HINT = "[E]xecute, [M]odify, [D]escribe, [A]bort | Ctrl+Q: Thoát"
+_DEFAULT_ACTIONS_HINT = (
+    "[E]xecute, [M]odify, [D]escribe, [A]bort | F2: Lịch sử | Ctrl+Q: Thoát"
+)
 _BLOCKED_ACTIONS_HINT = "[D]escribe, [A]bort | Đã khóa thực thi và sửa (BLOCKED)"
 _BUSY_CANCELABLE_HINT = "Đang xử lý... [Esc]/[A] Hủy chờ | Ctrl+Q: Thoát"
 _EXECUTING_HINT = "Đang thực thi lệnh Bash... (chờ hoàn tất)"
@@ -227,6 +263,7 @@ class EZcliApp(App[None]):
 
     BINDINGS = [
         Binding("ctrl+q", "quit", "Quit", priority=True, show=False),
+        Binding("f2", "open_history", "History", show=False),
         Binding("e", "execute_action", "Execute"),
         Binding("m", "modify_action", "Modify"),
         Binding("d", "describe_action", "Describe"),
@@ -238,9 +275,13 @@ class EZcliApp(App[None]):
         self,
         *,
         service: CommandService | None = None,
+        history_service: HistoryService | None = None,
     ) -> None:
         super().__init__()
         self.service = service or CommandService()
+        self.history_service = history_service or HistoryService(
+            self.service.history_store
+        )
         self._state: UIState = UIState.IDLE
         self._request_id: int = 0
         self._prepared: PreparedCommand | None = None
@@ -555,6 +596,42 @@ class EZcliApp(App[None]):
             self._render_prepared(self._prepared, explanation_error=error)
         )
 
+    def action_open_history(self) -> None:
+        """Open the dedicated History screen from IDLE or REVIEW."""
+        if self._is_busy() or self._is_modal_active():
+            return
+        command_list = get_command_list(self.screen)
+        if command_list is not None:
+            command_list.display = False
+        self.push_screen(
+            HistoryScreen(self.history_service),
+            self._on_history_selected,
+        )
+
+    def _on_history_selected(self, record: HistoryRecord | None) -> None:
+        """Reload a chosen history entry into REVIEW or keep the prior state."""
+        if record is None:
+            if self._state == UIState.IDLE:
+                prompt_widget = self.query_one("#prompt", TextArea)
+                if not prompt_widget.disabled:
+                    prompt_widget.focus()
+            return
+
+        self._next_request_id()
+        try:
+            prepared = self.service.prepare_existing_command(
+                record.command,
+                prompt=record.prompt,
+            )
+        except StorageError as exc:
+            self._show_safety_error(exc)
+            return
+
+        self._last_prompt = record.prompt
+        self._state = UIState.REVIEW
+        self.query_one("#prompt", TextArea).load_text(record.prompt)
+        self._show_result(prepared)
+
     def action_escape_action(self) -> None:
         """Handle Esc on the main screen without interrupting execution."""
         if self._state == UIState.EXECUTING or self._is_modal_active():
@@ -599,14 +676,9 @@ class EZcliApp(App[None]):
             command_list.display = False
 
         if cleaned_prompt == "/history":
-            try:
-                history_text = handle_history_command(self.service.history_view)
-            except Exception as exc:
-                self._update_result(
-                    Text(f"[Lỗi]: Không thể đọc lịch sử ({exc}).", style="red")
-                )
-                return
-            self._update_result(Text(history_text))
+            prompt_widget = self.query_one("#prompt", TextArea)
+            prompt_widget.load_text("")
+            self.action_open_history()
             return
 
         if cleaned_prompt == "/plugin" or cleaned_prompt.startswith("/plugin "):
@@ -683,6 +755,10 @@ class EZcliApp(App[None]):
                     explanation=self._prepared.generated.explanation or None,
                 )
             )
+        else:
+            prompt_widget = self.query_one("#prompt", TextArea)
+            if not prompt_widget.disabled:
+                prompt_widget.focus()
         self._update_result(message)
 
     def _request_updated_safety_confirmation(

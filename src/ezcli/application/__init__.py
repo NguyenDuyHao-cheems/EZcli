@@ -20,6 +20,7 @@ from ezcli.storage import (
     HistoryEntryView,
     HistoryRecord,
     HistoryRecorder,
+    HistoryStore,
     JsonStore,
     create_history_recorder,
 )
@@ -76,6 +77,11 @@ class CommandService:
             else _create_default_history_recorder()
         )
         self.history_view = HistoryEntryView(self._history_recorder.history)
+
+    @property
+    def history_store(self) -> HistoryStore:
+        """Underlying PA03 history store shared with read-only HistoryService."""
+        return self._history_recorder.history
 
     def prepare_command(self, prompt: str) -> PreparedCommand:
         """Generate a command and assess its safety without executing it."""

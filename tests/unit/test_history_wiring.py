@@ -22,7 +22,7 @@ from ezcli.application import CommandService
 from ezcli.domain.models import ExecutionResult, ExecutionStatus, SafetyResult
 from ezcli.safety import check_command
 from ezcli.storage import HistoryRecorder, create_history_recorder
-from ezcli.tui import EZcliApp
+from ezcli.tui import EZcliApp, HistoryScreen
 
 
 @dataclass(frozen=True)
@@ -222,9 +222,11 @@ def test_history_command_reads_the_same_store(tmp_path: Path) -> None:
         await pilot.press(*"/history")
         await pilot.press("enter")
         await pilot.pause(0.3)
-        shown = str(app.query_one("#result").render())
-        assert "LỊCH SỬ" in shown
-        assert "echo hi" in shown
+        assert isinstance(app.screen, HistoryScreen)
+        header = str(app.screen.query_one("#history-header").render())
+        detail = str(app.screen.query_one("#history-detail").render())
+        assert "LỊCH SỬ" in header
+        assert "echo hi" in detail
 
     app, _ = make_app(tmp_path)
     run(flow, app)
@@ -322,11 +324,13 @@ def test_bug01_single_pa03_history_survives_restart_without_legacy_file(
         await pilot.press(*"/history")
         await pilot.press("enter")
         await pilot.pause(0.3)
-        shown = str(app.query_one("#result").render())
-        assert "LỊCH SỬ" in shown
-        assert "echo bug01-ok" in shown
-        assert "list files" in shown
-        assert "Exit Code: 0" in shown
+        assert isinstance(app.screen, HistoryScreen)
+        header = str(app.screen.query_one("#history-header").render())
+        detail = str(app.screen.query_one("#history-detail").render())
+        assert "LỊCH SỬ" in header
+        assert "echo bug01-ok" in detail
+        assert "list files" in detail
+        assert "Mã thoát: 0" in detail
 
     run(read_history_after_restart, restarted_app)
     assert not (work_dir / ".ezcli_history.json").exists()
