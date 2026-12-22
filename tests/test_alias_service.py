@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Callable
@@ -257,6 +258,61 @@ def test_stale_create_confirmation_rejects_upsert_with_unchanged_timestamp(
 
     assert path.read_bytes() == before
     assert service.get_alias("findpy") == changed
+
+
+@pytest.mark.parametrize(
+    ("rename", "changed_index"),
+    [(False, 0), (True, 0), (True, 1)],
+    ids=["overwrite-target", "rename-target", "rename-source"],
+)
+def test_confirmation_detects_changed_dangling_history_reference(
+    tmp_path: Path, rename: bool, changed_index: int
+) -> None:
+    path = tmp_path / "aliases.json"
+    history_path = tmp_path / "history.json"
+    service = AliasService(
+        AliasStore(path, history_path=history_path, is_system_command=lambda _: False),
+        syntax_checker=lambda _command: None,
+    )
+    service.create_alias("findpy", "pwd")
+    source = service.create_alias("findtxt", "ls") if rename else None
+
+    def overwrite(confirmation: aliases_module.AliasConfirmation | None) -> None:
+        if source is None:
+            service.create_alias(
+                "findpy",
+                "ls",
+                overwrite=confirmation is not None,
+                confirmation=confirmation,
+            )
+        else:
+            service.update_alias(
+                source.alias_id,
+                alias_name="findpy",
+                overwrite=confirmation is not None,
+                confirmation=confirmation,
+            )
+
+    with pytest.raises(AliasAlreadyExistsError) as collision:
+        overwrite(None)
+
+    # A linked history entry was added by another writer and then disappeared.
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data[changed_index]["source_history_id"] = "a3f1c8e2-4b7d-4e1a-9f32-112233445566"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(AliasConfirmationStaleError):
+        overwrite(collision.value.confirmation)
+    assert path.read_bytes() == before
+
+    with pytest.raises(AliasAlreadyExistsError) as refreshed:
+        overwrite(None)
+    overwrite(refreshed.value.confirmation)
+    saved = service.get_alias("findpy")
+    assert saved is not None
+    assert saved.command == "ls"
+    assert saved.source_history_id is None
 
 
 def test_update_existing_alias_when_name_is_now_a_runtime_command(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from enum import Enum
@@ -100,7 +100,9 @@ class AliasService:
 
         new_alias_id = str(uuid4())
 
-        def create_or_overwrite(aliases: list[CommandAlias]) -> list[CommandAlias]:
+        def create_or_overwrite(
+            aliases: list[CommandAlias], persisted: Sequence[CommandAlias]
+        ) -> list[CommandAlias]:
             index = next(
                 (
                     i
@@ -128,6 +130,7 @@ class AliasService:
                 return aliases
 
             existing = aliases[index]
+            persisted_target = persisted[index]
             if not overwrite:
                 raise AliasAlreadyExistsError(
                     alias_name,
@@ -135,13 +138,13 @@ class AliasService:
                         alias_name=alias_name,
                         target_alias_id=existing.alias_id,
                         target_updated_at=existing.updated_at,
-                        target_snapshot=existing,
+                        target_snapshot=persisted_target,
                     ),
                 )
             if not self._matches_confirmation(
                 confirmation,
                 alias_name=alias_name,
-                target=existing,
+                target=persisted_target,
             ):
                 raise AliasConfirmationStaleError(alias_name)
 
@@ -154,7 +157,7 @@ class AliasService:
             )
             return aliases
 
-        updated = self._store.mutate_aliases(create_or_overwrite)
+        updated = self._store.mutate_aliases_with_snapshot(create_or_overwrite)
         return next(alias for alias in updated if alias.alias_name == alias_name)
 
     def update_alias(
@@ -174,7 +177,9 @@ class AliasService:
                 raise AliasValidationError("EMPTY_ALIAS_COMMAND")
             self._syntax_checker(command)
 
-        def apply_update(aliases: list[CommandAlias]) -> list[CommandAlias]:
+        def apply_update(
+            aliases: list[CommandAlias], persisted: Sequence[CommandAlias]
+        ) -> list[CommandAlias]:
             index = next(
                 (i for i, alias in enumerate(aliases) if alias.alias_id == alias_id),
                 None,
@@ -196,6 +201,8 @@ class AliasService:
                 None,
             )
             if conflicting is not None:
+                persisted_target = persisted[conflicting]
+                persisted_source = persisted[index]
                 if not overwrite:
                     raise AliasAlreadyExistsError(
                         updated_name,
@@ -205,15 +212,15 @@ class AliasService:
                             target_updated_at=aliases[conflicting].updated_at,
                             source_alias_id=current.alias_id,
                             source_updated_at=current.updated_at,
-                            target_snapshot=aliases[conflicting],
-                            source_snapshot=current,
+                            target_snapshot=persisted_target,
+                            source_snapshot=persisted_source,
                         ),
                     )
                 if not self._matches_confirmation(
                     confirmation,
                     alias_name=updated_name,
-                    target=aliases[conflicting],
-                    source=current,
+                    target=persisted_target,
+                    source=persisted_source,
                 ):
                     raise AliasConfirmationStaleError(updated_name)
                 del aliases[conflicting]
@@ -235,7 +242,7 @@ class AliasService:
             )
             return aliases
 
-        updated_aliases = self._store.mutate_aliases(apply_update)
+        updated_aliases = self._store.mutate_aliases_with_snapshot(apply_update)
         return next(alias for alias in updated_aliases if alias.alias_id == alias_id)
 
     @staticmethod
