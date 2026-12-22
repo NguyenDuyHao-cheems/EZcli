@@ -39,6 +39,7 @@ from ezcli.storage import (
 from ezcli.tui.commands import SLASH_COMMANDS
 from ezcli.tui.history_screen import (
     EMPTY_HISTORY_MESSAGE,
+    MISSING_HISTORY_MESSAGE,
     NO_MATCH_HISTORY_MESSAGE,
     HistoryScreen,
     format_history_detail,
@@ -52,6 +53,7 @@ __all__ = [
     "EMPTY_HISTORY_MESSAGE",
     "EZcliApp",
     "HistoryScreen",
+    "MISSING_HISTORY_MESSAGE",
     "ModifyScreen",
     "NO_MATCH_HISTORY_MESSAGE",
     "OLLAMA_UNAVAILABLE_MESSAGE",

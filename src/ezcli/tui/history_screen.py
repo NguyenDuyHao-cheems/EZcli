@@ -16,6 +16,9 @@ from ezcli.storage import HistoryRecord, HistoryService, StorageError
 
 EMPTY_HISTORY_MESSAGE = "Chưa có lịch sử thao tác nào được ghi nhận."
 NO_MATCH_HISTORY_MESSAGE = "Không tìm thấy bản ghi lịch sử phù hợp."
+MISSING_HISTORY_MESSAGE = (
+    "Bản ghi lịch sử đã chọn không còn tồn tại; danh sách đã được làm mới."
+)
 _HISTORY_HINT = (
     "[↑/↓] Chọn | [Tab] Đổi lọc/danh sách | [Enter] Nạp lại lệnh | "
     "[PgUp/PgDn] Cuộn chi tiết | [Esc] Quay lại"
@@ -208,15 +211,26 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
 
     BINDINGS = [
         Binding("escape", "close_history", "Quay lại", show=False),
-        Binding("pageup", "scroll_detail_up", "Cuộn chi tiết lên", show=False),
-        Binding("pagedown", "scroll_detail_down", "Cuộn chi tiết xuống", show=False),
+        Binding(
+            "pageup",
+            "scroll_detail_up",
+            "Cuộn chi tiết lên",
+            show=False,
+            priority=True,
+        ),
+        Binding(
+            "pagedown",
+            "scroll_detail_down",
+            "Cuộn chi tiết xuống",
+            show=False,
+            priority=True,
+        ),
     ]
 
     def __init__(self, history_service: HistoryService) -> None:
         super().__init__()
         self._history_service = history_service
         self._records: list[HistoryRecord] = []
-        self._records_by_id: dict[str, HistoryRecord] = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="history-container"):
@@ -266,7 +280,11 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
 
     def select_highlighted_record(self) -> None:
         option_list = self.query_one("#history-list", OptionList)
-        if option_list.highlighted is None:
+        if (
+            not option_list.display
+            or option_list.option_count == 0
+            or option_list.highlighted is None
+        ):
             return
         option = option_list.get_option_at_index(option_list.highlighted)
         if option.id is None:
@@ -313,11 +331,31 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
         except StorageError as exc:
             self._show_storage_error(exc)
             return None
-        return record if record is not None else self._records_by_id.get(history_id)
+        if record is None:
+            self._handle_missing_record()
+            return None
+        return record
+
+    def _handle_missing_record(self) -> None:
+        current_query = self.query_one("#history-filter", Input).value
+        if not self._refresh_entries(current_query):
+            return
+        status = self.query_one("#history-status", Static)
+        if not self._records:
+            suffix = (
+                NO_MATCH_HISTORY_MESSAGE
+                if current_query.strip()
+                else EMPTY_HISTORY_MESSAGE
+            )
+            status.update(Text(f"{MISSING_HISTORY_MESSAGE} {suffix}", style="yellow"))
+            status.display = True
+            self.focus_filter_input()
+        else:
+            status.update(Text(MISSING_HISTORY_MESSAGE, style="yellow"))
+            status.display = True
 
     def _show_storage_error(self, exc: StorageError) -> None:
         self._records = []
-        self._records_by_id = {}
         option_list = self.query_one("#history-list", OptionList)
         option_list.clear_options()
         option_list.display = False
@@ -329,18 +367,22 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
         self.query_one("#history-detail", Static).update(
             Text("Nhấn Esc để quay lại màn hình chính.", style="dim")
         )
+        self.focus_filter_input()
 
-    def _show_detail_for_id(self, history_id: str) -> None:
-        record = self._lookup_record(history_id)
-        if record is None:
-            return
+    def _display_record_detail(self, record: HistoryRecord) -> None:
         detail_widget = self.query_one("#history-detail", Static)
         detail_widget.update(format_history_detail(record))
         self.query_one("#history-detail-scroll", VerticalScroll).scroll_home(
             animate=False
         )
 
-    def _refresh_entries(self, query: str) -> None:
+    def _show_detail_for_id(self, history_id: str) -> None:
+        record = self._lookup_record(history_id)
+        if record is None:
+            return
+        self._display_record_detail(record)
+
+    def _refresh_entries(self, query: str) -> bool:
         try:
             records = (
                 self._history_service.search_entries(query)
@@ -349,10 +391,9 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
             )
         except StorageError as exc:
             self._show_storage_error(exc)
-            return
+            return False
 
         self._records = list(records)
-        self._records_by_id = {record.history_id: record for record in self._records}
 
         option_list = self.query_one("#history-list", OptionList)
         status = self.query_one("#history-status", Static)
@@ -367,7 +408,7 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
             status.update(Text(message, style="yellow"))
             status.display = True
             detail.update(Text(""))
-            return
+            return True
 
         status.display = False
         option_list.display = True
@@ -378,4 +419,5 @@ class HistoryScreen(ModalScreen[HistoryRecord | None]):
             ]
         )
         option_list.highlighted = 0
-        self._show_detail_for_id(self._records[0].history_id)
+        self._display_record_detail(self._records[0])
+        return True

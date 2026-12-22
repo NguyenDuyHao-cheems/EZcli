@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from textual.containers import VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Input, OptionList, Static, TextArea
 
@@ -37,6 +38,7 @@ from ezcli.storage import (
 )
 from ezcli.tui import (
     EMPTY_HISTORY_MESSAGE,
+    MISSING_HISTORY_MESSAGE,
     NO_MATCH_HISTORY_MESSAGE,
     ConfirmScreen,
     EZcliApp,
@@ -722,5 +724,184 @@ def test_history_screen_handles_brackets_and_safety_storage_error_on_reload(
             assert "Không thể kiểm tra an toàn" in str(
                 app.query_one("#result", Static).content
             )
+
+    asyncio.run(_test())
+
+
+def test_page_down_and_page_up_scroll_detail_without_moving_list_selection(
+    tmp_path: Path,
+) -> None:
+    """PgDn/PgUp scrolls detail pane while list is focused without moving selection."""
+
+    async def _test() -> None:
+        recorder = _make_recorder(tmp_path)
+        long_stdout = "\n".join(f"line {idx}" for idx in range(1, 101)) + "\n"
+        for i in range(10):
+            _record_entry(
+                recorder,
+                prompt=f"in dong dai {i}",
+                command=f"echo item-{i}",
+                cwd=tmp_path,
+                minutes_offset=i,
+                stdout=long_stdout,
+            )
+
+        app = EZcliApp(
+            service=CommandService(llm_client=_FakeLLM(), history_recorder=recorder)
+        )
+
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("f2")
+            await pilot.pause()
+            assert isinstance(app.screen, HistoryScreen)
+
+            option_list = app.screen.query_one("#history-list", OptionList)
+            detail_scroll = app.screen.query_one(
+                "#history-detail-scroll", VerticalScroll
+            )
+
+            await pilot.press("down")
+            await pilot.pause()
+            assert _focused(app.screen) is option_list
+            assert option_list.highlighted == 0
+            assert detail_scroll.max_scroll_y > 0
+            assert detail_scroll.scroll_y == 0
+
+            await pilot.press("pagedown")
+            await pilot.pause()
+            assert option_list.highlighted == 0
+            scrolled_y = detail_scroll.scroll_y
+            assert scrolled_y > 0
+
+            await pilot.press("pageup")
+            await pilot.pause()
+            assert option_list.highlighted == 0
+            assert detail_scroll.scroll_y < scrolled_y
+
+            # Selection on a later row also stays anchored while scrolling details.
+            await pilot.press("down", "pagedown")
+            await pilot.pause()
+            assert option_list.highlighted == 1
+            assert detail_scroll.scroll_y > 0
+
+    asyncio.run(_test())
+
+
+def test_missing_record_after_store_change_refreshes_and_does_not_reload(
+    tmp_path: Path,
+) -> None:
+    """Disappeared records must not reload from stale cache; list refreshes cleanly."""
+
+    async def _test() -> None:
+        # Case 1: history.json deleted completely while HistoryScreen is open.
+        recorder = _make_recorder(tmp_path)
+        old_record = _record_entry(
+            recorder,
+            prompt="chay lenh cu",
+            command="echo old",
+            cwd=tmp_path,
+        )
+        history_file = recorder.history.path
+        service = CommandService(llm_client=_FakeLLM(), history_recorder=recorder)
+        app = EZcliApp(service=service)
+
+        async with app.run_test() as pilot:
+            await pilot.press("f2", "down")
+            await pilot.pause()
+            assert isinstance(app.screen, HistoryScreen)
+
+            history_file.unlink()
+            assert app.history_service.get_entry(old_record.history_id) is None
+
+            with patch.object(
+                app.service,
+                "prepare_existing_command",
+                wraps=app.service.prepare_existing_command,
+            ) as spy_prepare:
+                await pilot.press("enter")
+                await pilot.pause()
+
+            assert spy_prepare.call_count == 0
+            assert isinstance(app.screen, HistoryScreen)
+            assert _ui_state(app) == UIState.IDLE
+            option_list = app.screen.query_one("#history-list", OptionList)
+            status = app.screen.query_one("#history-status", Static)
+            assert option_list.display is False
+            assert status.display is True
+            assert MISSING_HISTORY_MESSAGE in str(status.content)
+            assert EMPTY_HISTORY_MESSAGE in str(status.content)
+            assert _focused(app.screen) is app.screen.query_one("#history-filter")
+
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, HistoryScreen)
+            assert _ui_state(app) == UIState.IDLE
+
+        # Case 2: one record evicted while filtered; remaining matches stay available.
+        sub_dir = tmp_path / "partial"
+        sub_dir.mkdir()
+        recorder2 = _make_recorder(sub_dir)
+        evicted = _record_entry(
+            recorder2,
+            prompt="echo bi day ra",
+            command="echo evicted",
+            cwd=sub_dir,
+            minutes_offset=0,
+        )
+        kept = _record_entry(
+            recorder2,
+            prompt="echo con lai",
+            command="echo keep",
+            cwd=sub_dir,
+            minutes_offset=5,
+        )
+        app2 = EZcliApp(
+            service=CommandService(llm_client=_FakeLLM(), history_recorder=recorder2)
+        )
+
+        async with app2.run_test() as pilot:
+            await pilot.press("f2")
+            await pilot.pause()
+            assert isinstance(app2.screen, HistoryScreen)
+
+            await pilot.press(*"echo")
+            await pilot.pause()
+            # Move to list and highlight the older "evicted" row (index 1).
+            await pilot.press("down", "down")
+            await pilot.pause()
+            option_list2 = app2.screen.query_one("#history-list", OptionList)
+            assert option_list2.highlighted == 1
+
+            # Replace store on disk so only `kept` remains.
+            recorder2.history.path.unlink()
+            recorder2.history.append(kept)
+            assert app2.history_service.get_entry(evicted.history_id) is None
+
+            with patch.object(
+                app2.service,
+                "prepare_existing_command",
+                wraps=app2.service.prepare_existing_command,
+            ) as spy_prepare2:
+                await pilot.press("enter")
+                await pilot.pause()
+
+            assert spy_prepare2.call_count == 0
+            assert isinstance(app2.screen, HistoryScreen)
+            assert _ui_state(app2) == UIState.IDLE
+            status2 = app2.screen.query_one("#history-status", Static)
+            assert status2.display is True
+            assert MISSING_HISTORY_MESSAGE in str(status2.content)
+            assert option_list2.display is True
+            assert option_list2.option_count == 1
+            assert "echo keep" in str(
+                app2.screen.query_one("#history-detail", Static).content
+            )
+
+            # Pressing Enter now reloads the remaining refreshed record cleanly.
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not isinstance(app2.screen, HistoryScreen)
+            assert _ui_state(app2) == UIState.REVIEW
+            assert "echo keep" in str(app2.query_one("#result", Static).content)
 
     asyncio.run(_test())
