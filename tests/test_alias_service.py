@@ -673,3 +673,49 @@ def test_bash_validation_failure_does_not_update_existing_alias(
     unchanged = service.get_alias("findpy")
     assert unchanged is not None
     assert unchanged.command == "find . -name '*.py'"
+
+
+def test_update_alias_rejects_stale_expected_source_under_lock(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    service = service_for(path)
+    original = service.create_alias("alpha", "echo a1")
+    external = service.update_alias(original.alias_id, command="echo a2")
+
+    with pytest.raises(AliasConfirmationStaleError):
+        service.update_alias(
+            original.alias_id,
+            alias_name="beta",
+            command="echo stale",
+            expected_source=original,
+        )
+
+    unchanged = service.get_alias("alpha")
+    assert unchanged == external
+    assert service.get_alias("beta") is None
+
+    updated = service.update_alias(
+        original.alias_id,
+        alias_name="beta",
+        command="echo confirmed",
+        expected_source=external,
+    )
+    assert updated.alias_name == "beta"
+    assert updated.command == "echo confirmed"
+
+
+def test_delete_alias_rejects_stale_expected_snapshot_under_lock(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "aliases.json"
+    service = service_for(path)
+    original = service.create_alias("alpha", "echo original")
+    external = service.update_alias(original.alias_id, command="echo updated")
+
+    with pytest.raises(AliasConfirmationStaleError):
+        service.delete_alias(original.alias_id, expected_snapshot=original)
+
+    still_present = service.get_alias("alpha")
+    assert still_present == external
+
+    service.delete_alias(original.alias_id, expected_snapshot=external)
+    assert service.list_aliases() == []
