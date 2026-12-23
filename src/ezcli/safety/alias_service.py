@@ -169,6 +169,7 @@ class AliasService:
         description: str | None | _Unset = _UNSET,
         overwrite: bool = False,
         confirmation: AliasConfirmation | None = None,
+        expected_source: CommandAlias | None = None,
     ) -> CommandAlias:
         if alias_name is not None:
             self._store.validate_name(alias_name, check_system_command=False)
@@ -188,6 +189,10 @@ class AliasService:
                 raise AliasNotFoundError(alias_id)
 
             current = aliases[index]
+            persisted_source = persisted[index]
+            if expected_source is not None and persisted_source != expected_source:
+                raise AliasConfirmationStaleError(persisted_source.alias_name)
+
             updated_name = alias_name if alias_name is not None else current.alias_name
             updated_command = command if command is not None else current.command
             if updated_name != current.alias_name:
@@ -202,7 +207,6 @@ class AliasService:
             )
             if conflicting is not None:
                 persisted_target = persisted[conflicting]
-                persisted_source = persisted[index]
                 if not overwrite:
                     raise AliasAlreadyExistsError(
                         updated_name,
@@ -267,11 +271,23 @@ class AliasService:
             and confirmation.source_snapshot == source
         )
 
-    def delete_alias(self, alias_id: str) -> None:
-        def remove_alias(aliases: list[CommandAlias]) -> list[CommandAlias]:
-            remaining = [alias for alias in aliases if alias.alias_id != alias_id]
-            if len(remaining) == len(aliases):
+    def delete_alias(
+        self,
+        alias_id: str,
+        *,
+        expected_snapshot: CommandAlias | None = None,
+    ) -> None:
+        def remove_alias(
+            aliases: list[CommandAlias], persisted: Sequence[CommandAlias]
+        ) -> list[CommandAlias]:
+            index = next(
+                (i for i, alias in enumerate(aliases) if alias.alias_id == alias_id),
+                None,
+            )
+            if index is None:
                 raise AliasNotFoundError(alias_id)
-            return remaining
+            if expected_snapshot is not None and persisted[index] != expected_snapshot:
+                raise AliasConfirmationStaleError(persisted[index].alias_name)
+            return [alias for i, alias in enumerate(aliases) if i != index]
 
-        self._store.mutate_aliases(remove_alias)
+        self._store.mutate_aliases_with_snapshot(remove_alias)

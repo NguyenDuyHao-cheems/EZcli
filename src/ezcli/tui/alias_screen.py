@@ -35,6 +35,14 @@ CHANGED_ALIAS_MESSAGE = (
     "Alias đã thay đổi ngoài phiên; danh sách đã được làm mới. "
     "Nhấn Enter lần nữa để nạp lệnh mới."
 )
+DELETE_STALE_ALIAS_MESSAGE = (
+    "Alias đã thay đổi ngoài phiên nên chưa bị xóa; danh sách đã được làm mới. "
+    "Nhấn D lần nữa để kiểm tra trước khi xóa."
+)
+MULTILINE_COMMAND_ERROR_MESSAGE = (
+    "Chỉ hỗ trợ câu lệnh Bash một dòng; không thể dán nội dung nhiều dòng."
+)
+MULTILINE_NAME_ERROR_MESSAGE = "Tên alias không được chứa ký tự xuống dòng."
 
 _ALIAS_HINT = (
     "[↑/↓] Chọn | [N] Tạo mới | [E] Sửa | [D] Xóa | [Enter] Nạp vào REVIEW | "
@@ -189,6 +197,18 @@ class AliasConfirmScreen(ModalScreen[bool]):
         self.dismiss(event.button.id == "alias-confirm-yes")
 
 
+class _SingleLineAliasInput(Input):
+    """Input that rejects multi-line paste instead of silently truncating it."""
+
+    def on_paste(self, event: events.Paste) -> None:
+        if "\n" in event.text or "\r" in event.text:
+            event.stop()
+            event.prevent_default()
+            screen = self.screen
+            if isinstance(screen, AliasFormScreen):
+                screen.report_multiline_paste(self.id or "")
+
+
 class AliasFormScreen(ModalScreen[CommandAlias | None]):
     """Keyboard-first create/edit form modal for a single CommandAlias."""
 
@@ -271,13 +291,13 @@ class AliasFormScreen(ModalScreen[CommandAlias | None]):
         with form_box:
             yield Static(Text(title, style="bold"), id="alias-form-title")
             yield Static("Tên alias (chữ, số, _ hoặc -):", classes="alias-field-label")
-            yield Input(
+            yield _SingleLineAliasInput(
                 value=initial_name,
                 placeholder="Ví dụ: findpy",
                 id="alias-name",
             )
             yield Static("Câu lệnh Bash:", classes="alias-field-label")
-            yield Input(
+            yield _SingleLineAliasInput(
                 value=initial_command,
                 placeholder='Ví dụ: find . -name "*.py" -type f',
                 id="alias-command",
@@ -335,42 +355,87 @@ class AliasFormScreen(ModalScreen[CommandAlias | None]):
         error_widget.update(Text(""))
         error_widget.display = False
 
-    def _read_form_values(self) -> tuple[str, str, str | None]:
+    def report_multiline_paste(self, input_id: str) -> None:
+        """Report multi-line paste immediately instead of silently truncating."""
+        if input_id == "alias-name":
+            self._show_form_error(
+                f"[Lỗi]: {MULTILINE_NAME_ERROR_MESSAGE}",
+                focus_id="alias-name",
+            )
+            return
+        self._show_form_error(
+            f"[Lỗi]: {MULTILINE_COMMAND_ERROR_MESSAGE}",
+            focus_id="alias-command",
+        )
+
+    def _read_form_values(self) -> tuple[str, str, str]:
         alias_name = self.query_one("#alias-name", Input).value
-        command = self.query_one("#alias-command", Input).value.strip()
-        raw_description = self.query_one("#alias-description", Input).value.strip()
-        description = raw_description or None
-        return alias_name, command, description
+        command = self.query_one("#alias-command", Input).value
+        raw_description = self.query_one("#alias-description", Input).value
+        return alias_name, command, raw_description
+
+    @staticmethod
+    def _normalize_description(raw_description: str) -> str | None:
+        return raw_description if raw_description.strip() else None
 
     def _persist_alias(
         self,
         alias_name: str,
         command: str,
-        description: str | None,
+        raw_description: str,
         *,
         overwrite: bool = False,
         confirmation: AliasConfirmation | None = None,
+        expected_source: CommandAlias | None = None,
     ) -> CommandAlias:
         if self._existing is None:
             return self._alias_service.create_alias(
                 alias_name,
                 command,
-                description=description,
+                description=self._normalize_description(raw_description),
                 overwrite=overwrite,
                 confirmation=confirmation,
             )
+
+        base = expected_source if expected_source is not None else self._existing
+        alias_name_arg = alias_name if alias_name != base.alias_name else None
+        command_arg = command if command != base.command else None
+        base_raw_desc = "" if base.description is None else base.description
+        if raw_description != base_raw_desc:
+            return self._alias_service.update_alias(
+                self._existing.alias_id,
+                alias_name=alias_name_arg,
+                command=command_arg,
+                description=self._normalize_description(raw_description),
+                overwrite=overwrite,
+                confirmation=confirmation,
+                expected_source=base,
+            )
         return self._alias_service.update_alias(
             self._existing.alias_id,
-            alias_name=alias_name,
-            command=command,
-            description=description,
+            alias_name=alias_name_arg,
+            command=command_arg,
             overwrite=overwrite,
             confirmation=confirmation,
+            expected_source=base,
         )
 
     def _submit_form(self) -> None:
         self._clear_form_error()
         alias_name, command, description = self._read_form_values()
+        if "\n" in alias_name or "\r" in alias_name:
+            self._show_form_error(
+                f"[Lỗi]: {MULTILINE_NAME_ERROR_MESSAGE}",
+                focus_id="alias-name",
+            )
+            return
+        if "\n" in command or "\r" in command:
+            self._show_form_error(
+                f"[Lỗi]: {MULTILINE_COMMAND_ERROR_MESSAGE}",
+                focus_id="alias-command",
+            )
+            return
+
         try:
             saved = self._persist_alias(alias_name, command, description)
         except AliasValidationError as exc:
@@ -386,6 +451,149 @@ class AliasFormScreen(ModalScreen[CommandAlias | None]):
                 description=description,
                 confirmation=exc.confirmation,
             )
+            return
+        except AliasConfirmationStaleError as exc:
+            self._prompt_source_changed(
+                alias_name=alias_name,
+                command=command,
+                description=description,
+                stale_error=exc,
+            )
+            return
+        except AliasNotFoundError as exc:
+            self._show_form_error(f"[Lỗi]: {exc}")
+            return
+        except StorageError as exc:
+            self._show_form_error(
+                f"[Lỗi]: {format_alias_storage_error(exc, saving=True)}"
+            )
+            return
+
+        self.dismiss(saved)
+
+    def _prompt_source_changed(
+        self,
+        *,
+        alias_name: str,
+        command: str,
+        description: str,
+        stale_error: AliasConfirmationStaleError,
+    ) -> None:
+        if self._existing is None:
+            self._show_form_error(
+                f"[Cảnh báo]: {stale_error}",
+                style="yellow",
+                focus_id="alias-name",
+            )
+            return
+
+        try:
+            aliases = self._alias_service.list_aliases()
+        except StorageError as exc:
+            self._show_form_error(f"[Lỗi]: {format_alias_storage_error(exc)}")
+            return
+
+        fresh_source = next(
+            (alias for alias in aliases if alias.alias_id == self._existing.alias_id),
+            None,
+        )
+        if fresh_source is None:
+            self._show_form_error(
+                f"[Lỗi]: Alias '{self._existing.alias_name}' không còn trên đĩa."
+            )
+            return
+
+        detail = Text()
+        detail.append("Bản lúc mở form : ")
+        detail.append(
+            f"{self._existing.alias_name} -> {self._existing.command}\n",
+            style="dim",
+        )
+        detail.append("Bản trên đĩa    : ")
+        detail.append(
+            f"{fresh_source.alias_name} -> {fresh_source.command}\n",
+            style="yellow",
+        )
+        if fresh_source.description != self._existing.description:
+            old_desc = self._existing.description or "(không có)"
+            new_desc = fresh_source.description or "(không có)"
+            detail.append(
+                f"Mô tả trên đĩa  : {old_desc} -> {new_desc}\n", style="yellow"
+            )
+        detail.append("Nội dung sẽ lưu : ")
+        detail.append(f"{alias_name} -> {command}", style="green")
+
+        def handle_confirm(confirmed: bool | None) -> None:
+            self._on_source_change_confirmed(
+                bool(confirmed),
+                fresh_source=fresh_source,
+                alias_name=alias_name,
+                command=command,
+                description=description,
+            )
+
+        self.app.push_screen(
+            AliasConfirmScreen(
+                title="Xác nhận ghi đè thay đổi ngoài phiên",
+                message=(
+                    f"Alias '{fresh_source.alias_name}' đã bị thay đổi từ phiên khác. "
+                    "Bạn có muốn ghi đè bằng nội dung hiện tại trong form không?"
+                ),
+                detail=detail,
+                confirm_label="Ghi đè (Y)",
+                cancel_label="Hủy (N)",
+            ),
+            handle_confirm,
+        )
+
+    def _on_source_change_confirmed(
+        self,
+        confirmed: bool,
+        *,
+        fresh_source: CommandAlias,
+        alias_name: str,
+        command: str,
+        description: str,
+    ) -> None:
+        if not confirmed:
+            self._show_form_error(
+                "Đã hủy lưu do alias nguồn đã đổi ngoài phiên. "
+                "Kiểm tra lại hoặc nhấn Esc để hủy.",
+                style="yellow",
+                focus_id="alias-name",
+            )
+            return
+
+        try:
+            saved = self._persist_alias(
+                alias_name,
+                command,
+                description,
+                expected_source=fresh_source,
+            )
+        except AliasAlreadyExistsError as exc:
+            self._existing = fresh_source
+            self._prompt_overwrite(
+                alias_name=alias_name,
+                command=command,
+                description=description,
+                confirmation=exc.confirmation,
+            )
+            return
+        except AliasConfirmationStaleError as exc:
+            current_info = self._describe_current_state(alias_name)
+            self._show_form_error(
+                f"[Cảnh báo]: {exc}\n{current_info}\n"
+                "Nhấn Enter để kiểm tra và xác nhận lại.",
+                style="yellow",
+                focus_id="alias-name",
+            )
+            return
+        except AliasValidationError as exc:
+            focus_id = (
+                "alias-name" if exc.code in _NAME_ERROR_CODES else "alias-command"
+            )
+            self._show_form_error(f"[Lỗi]: {exc}", focus_id=focus_id)
             return
         except AliasNotFoundError as exc:
             self._show_form_error(f"[Lỗi]: {exc}")
@@ -403,7 +611,7 @@ class AliasFormScreen(ModalScreen[CommandAlias | None]):
         *,
         alias_name: str,
         command: str,
-        description: str | None,
+        description: str,
         confirmation: AliasConfirmation,
     ) -> None:
         detail = Text()
@@ -477,7 +685,7 @@ class AliasFormScreen(ModalScreen[CommandAlias | None]):
         *,
         alias_name: str,
         command: str,
-        description: str | None,
+        description: str,
         confirmation: AliasConfirmation,
     ) -> None:
         if not confirmed:
@@ -681,6 +889,8 @@ class AliasScreen(ModalScreen[CommandAlias | None]):
         detail.append(f"{fresh.alias_name}\n", style="bold cyan")
         detail.append("Câu lệnh: ")
         detail.append(fresh.command, style="green")
+        if fresh.description:
+            detail.append(f"\nMô tả   : {fresh.description}", style="dim")
 
         def handle_delete(confirmed: bool | None) -> None:
             self._on_delete_confirmed(bool(confirmed), fresh)
@@ -773,7 +983,17 @@ class AliasScreen(ModalScreen[CommandAlias | None]):
             self._focus_list_if_visible()
             return
         try:
-            self._alias_service.delete_alias(target.alias_id)
+            self._alias_service.delete_alias(
+                target.alias_id,
+                expected_snapshot=target,
+            )
+        except AliasConfirmationStaleError:
+            self._reload_aliases(
+                select_id=target.alias_id,
+                status_message=DELETE_STALE_ALIAS_MESSAGE,
+                status_style="yellow",
+            )
+            return
         except AliasNotFoundError:
             self._handle_missing_alias()
             return

@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Button, Input, OptionList, Static, TextArea
@@ -35,9 +37,12 @@ from ezcli.tui import (
     ALIAS_DELETED_MESSAGE,
     ALIAS_UPDATED_MESSAGE,
     CHANGED_ALIAS_MESSAGE,
+    DELETE_STALE_ALIAS_MESSAGE,
     EMPTY_ALIASES_MESSAGE,
     MALFORMED_ALIASES_MESSAGE,
     MISSING_ALIAS_MESSAGE,
+    MULTILINE_COMMAND_ERROR_MESSAGE,
+    MULTILINE_NAME_ERROR_MESSAGE,
     OVERWRITE_CONFIRM_MESSAGE,
     AliasConfirmScreen,
     AliasFormScreen,
@@ -108,6 +113,16 @@ def _ui_state(app: EZcliApp) -> UIState:
 
 def _focused(app: EZcliApp) -> Widget | None:
     return app.screen.focused
+
+
+async def _wait_event(event: threading.Event, timeout: float = 2.0) -> bool:
+    """Wait for a threading.Event without borrowing a ThreadPoolExecutor thread."""
+    deadline = time.monotonic() + timeout
+    while not event.is_set():
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
 
 
 def test_empty_aliases_via_slash_and_f3_preserves_draft_and_ctrl_q(
@@ -781,13 +796,18 @@ def test_missing_or_changed_alias_does_not_reload_from_stale_cache(
     asyncio.run(_test())
 
 
-def test_alias_page_down_up_brackets_safety_error_and_f3_worker_locks(
+def test_alias_page_down_up_brackets_and_safety_error(
     tmp_path: Path,
 ) -> None:
-    """PgUp/PgDn scrolls detail without moving selection; F3 locks on busy/modal."""
+    """PgUp/PgDn scrolls detail without moving selection; brackets & safety errors."""
 
     async def _test() -> None:
-        alias_service = _make_alias_service(tmp_path)
+        store = AliasStore(
+            path=tmp_path / "aliases.json",
+            history_path=tmp_path / "history.json",
+            is_system_command=lambda _name: False,
+        )
+        alias_service = AliasService(store=store, syntax_checker=lambda _cmd: None)
         long_desc = "\n".join(f"dong mo ta {i}" for i in range(1, 90))
         for i in range(10):
             alias_service.create_alias(
@@ -844,103 +864,368 @@ def test_alias_page_down_up_brackets_safety_error_and_f3_worker_locks(
                 app.query_one("#result", Static).content
             )
 
-            # Lock F3 during GENERATING, EXPLAINING, ConfirmScreen, and EXECUTING.
-            gen_started = threading.Event()
-            gen_release = threading.Event()
+    asyncio.run(_test())
 
-            def slow_prepare(prompt: str) -> PreparedCommand:
-                gen_started.set()
-                gen_release.wait(timeout=5)
-                return PreparedCommand(
-                    generated=GeneratedCommand(prompt=prompt, command="echo done"),
-                    safety=SafetyResult(level=SafetyLevel.SAFE),
-                )
 
-            with patch.object(app.service, "prepare_command", side_effect=slow_prepare):
-                app._handle_generation("tao lenh")
-                assert await asyncio.to_thread(gen_started.wait, 2)
+def test_f3_is_locked_while_background_workers_or_confirm_modal_are_active(
+    tmp_path: Path,
+) -> None:
+    """ui_contract.md §1: F3 is locked in GENERATING, EXPLAINING, EXECUTING, modals."""
+
+    async def _test() -> None:
+        app = _make_app(tmp_path)
+        gen_started = threading.Event()
+        gen_release = threading.Event()
+        exp_started = threading.Event()
+        exp_release = threading.Event()
+        exe_started = threading.Event()
+        exe_release = threading.Event()
+
+        def slow_prepare(prompt: str) -> PreparedCommand:
+            gen_started.set()
+            gen_release.wait(timeout=5)
+            return PreparedCommand(
+                generated=GeneratedCommand(prompt=prompt, command="echo done"),
+                safety=SafetyResult(level=SafetyLevel.SAFE),
+            )
+
+        def slow_explain(command: str) -> str:
+            _ = command
+            exp_started.set()
+            exp_release.wait(timeout=5)
+            return "Giai thich"
+
+        def slow_execute(
+            prepared: PreparedCommand,
+            *,
+            confirmed: bool = False,
+        ) -> ExecutionResult:
+            _ = prepared, confirmed
+            exe_started.set()
+            exe_release.wait(timeout=5)
+            return ExecutionResult(
+                status=ExecutionStatus.SUCCESS,
+                safety=SafetyResult(level=SafetyLevel.SAFE),
+                stdout="done\n",
+                exit_code=0,
+            )
+
+        try:
+            async with app.run_test() as pilot:
+                with patch.object(
+                    app.service, "prepare_command", side_effect=slow_prepare
+                ):
+                    app._handle_generation("tao lenh")
+                    assert await _wait_event(gen_started)
+                    await pilot.pause()
+                    assert _ui_state(app) == UIState.GENERATING
+                    await pilot.press("f3")
+                    await pilot.pause()
+                    assert not isinstance(app.screen, AliasScreen)
+                    gen_release.set()
+                    await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
+                    await pilot.pause()
+
+                assert _ui_state(app) == UIState.REVIEW
+
+                with patch.object(
+                    app.service, "explain_command", side_effect=slow_explain
+                ):
+                    await pilot.press("d")
+                    assert await _wait_event(exp_started)
+                    await pilot.pause()
+                    assert _ui_state(app) == UIState.EXPLAINING
+                    await pilot.press("f3")
+                    await pilot.pause()
+                    assert not isinstance(app.screen, AliasScreen)
+                    exp_release.set()
+                    await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
+                    await pilot.pause()
+
+                await pilot.press("e")
                 await pilot.pause()
-                assert _ui_state(app) == UIState.GENERATING
+                assert isinstance(app.screen, ConfirmScreen)
                 await pilot.press("f3")
                 await pilot.pause()
-                assert not isinstance(app.screen, AliasScreen)
-                gen_release.set()
-                await app.workers.wait_for_complete()
-                await pilot.pause()
+                assert isinstance(app.screen, ConfirmScreen)
 
-            assert _ui_state(app) == UIState.REVIEW
+                with patch.object(
+                    app.service,
+                    "execute_prepared",
+                    side_effect=lambda prepared, *, confirmed=False: type(
+                        "_Outcome",
+                        (),
+                        {
+                            "result": slow_execute(prepared, confirmed=confirmed),
+                            "history_error": None,
+                        },
+                    )(),
+                ):
+                    await pilot.press("y")
+                    assert await _wait_event(exe_started)
+                    await pilot.pause()
+                    assert _ui_state(app) == UIState.EXECUTING
+                    await pilot.press("f3")
+                    await pilot.pause()
+                    assert not isinstance(app.screen, AliasScreen)
+                    exe_release.set()
+                    await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
+                    await pilot.pause()
 
-            # Lock F3 during EXPLAINING.
-            exp_started = threading.Event()
-            exp_release = threading.Event()
+                assert _ui_state(app) == UIState.IDLE
+        finally:
+            gen_release.set()
+            exp_release.set()
+            exe_release.set()
 
-            def slow_explain(command: str) -> str:
-                _ = command
-                exp_started.set()
-                exp_release.wait(timeout=5)
-                return "Giai thich"
+    asyncio.run(_test())
 
-            with patch.object(app.service, "explain_command", side_effect=slow_explain):
-                await pilot.press("d")
-                assert await asyncio.to_thread(exp_started.wait, 2)
-                await pilot.pause()
-                assert _ui_state(app) == UIState.EXPLAINING
-                await pilot.press("f3")
-                await pilot.pause()
-                assert not isinstance(app.screen, AliasScreen)
-                exp_release.set()
-                await app.workers.wait_for_complete()
-                await pilot.pause()
 
-            # Lock F3 during ConfirmScreen and EXECUTING.
-            await pilot.press("e")
+def test_stale_rename_source_modified_and_target_deleted_requires_reconfirmation(
+    tmp_path: Path,
+) -> None:
+    """After stale rename warning, pressing Enter must not drop external A updates."""
+
+    async def _test() -> None:
+        alias_service = _make_alias_service(tmp_path)
+        alias_a = alias_service.create_alias("alias_a", "echo a1", description="desc a")
+        alias_b = alias_service.create_alias("alias_b", "echo b1")
+        app = _make_app(tmp_path, alias_service=alias_service)
+
+        async with app.run_test() as pilot:
+            await pilot.press("f3", "e")
             await pilot.pause()
-            assert isinstance(app.screen, ConfirmScreen)
-            await pilot.press("f3")
+            assert isinstance(app.screen, AliasFormScreen)
+
+            # Rename alias_a -> alias_b -> prompts overwrite confirm.
+            app.screen.query_one("#alias-name", Input).value = "alias_b"
+            await pilot.press("enter")
             await pilot.pause()
-            assert isinstance(app.screen, ConfirmScreen)
+            assert isinstance(app.screen, AliasConfirmScreen)
 
-            exe_started = threading.Event()
-            exe_release = threading.Event()
+            # Another session modifies alias_a AND deletes alias_b.
+            alias_service.update_alias(alias_a.alias_id, command="echo a2-external")
+            alias_service.delete_alias(alias_b.alias_id)
 
-            def slow_execute(
-                prepared: PreparedCommand,
-                *,
-                confirmed: bool = False,
-            ) -> ExecutionResult:
-                _ = prepared, confirmed
-                exe_started.set()
-                exe_release.wait(timeout=5)
-                return ExecutionResult(
-                    status=ExecutionStatus.SUCCESS,
-                    safety=SafetyResult(level=SafetyLevel.SAFE),
-                    stdout="done\n",
-                    exit_code=0,
-                )
+            # First Y detects stale snapshot and warns without writing.
+            await pilot.press("y")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+            err = app.screen.query_one("#alias-form-error", Static)
+            assert err.display is True
+            assert "echo a2-external" in str(err.content)
 
+            # Pressing Enter MUST NOT silently overwrite alias_a's external update.
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasConfirmScreen)
+            detail = str(app.screen.query_one("#alias-confirm-detail", Static).content)
+            assert "echo a2-external" in detail
+            assert "alias_b" in detail
+
+            # Cancelling keeps alias_a's external update intact on disk.
+            await pilot.press("n")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+            current_a = alias_service.get_alias("alias_a")
+            assert current_a is not None
+            assert current_a.command == "echo a2-external"
+            assert alias_service.get_alias("alias_b") is None
+
+            # If alias_a changes AGAIN before Y, atomic check blocks overwrite again.
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasConfirmScreen)
+            alias_service.update_alias(alias_a.alias_id, command="echo a3-external")
+            await pilot.press("y")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+            assert "echo a3-external" in str(err.content)
+            still_a = alias_service.get_alias("alias_a")
+            assert still_a is not None
+            assert still_a.command == "echo a3-external"
+
+            # Explicit re-confirmation against a3 succeeds cleanly.
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasConfirmScreen)
+            await pilot.press("y")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasScreen)
+            renamed = alias_service.get_alias("alias_b")
+            assert renamed is not None
+            assert renamed.alias_id == alias_a.alias_id
+            assert renamed.command == "echo a1"
+
+    asyncio.run(_test())
+
+
+def test_delete_confirmation_refuses_to_delete_externally_modified_alias(
+    tmp_path: Path,
+) -> None:
+    """Confirming delete after external edit must not delete the newer version."""
+
+    async def _test() -> None:
+        alias_service = _make_alias_service(tmp_path)
+        target = alias_service.create_alias("keepme", "echo original")
+        app = _make_app(tmp_path, alias_service=alias_service)
+
+        async with app.run_test() as pilot:
+            await pilot.press("f3", "d")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasConfirmScreen)
+
+            # Another session updates the alias while delete confirmation is open.
+            alias_service.update_alias(target.alias_id, command="echo updated")
+
+            await pilot.press("y")
+            await pilot.pause()
+
+            assert isinstance(app.screen, AliasScreen)
+            status = app.screen.query_one("#alias-status", Static)
+            assert status.display is True
+            assert DELETE_STALE_ALIAS_MESSAGE in str(status.content)
+            assert "echo updated" in str(
+                app.screen.query_one("#alias-detail", Static).content
+            )
+            persisted = alias_service.get_alias("keepme")
+            assert persisted is not None
+            assert persisted.command == "echo updated"
+
+            # Re-opening D shows the updated version and confirming Y deletes it.
+            await pilot.press("d")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasConfirmScreen)
+            assert "echo updated" in str(
+                app.screen.query_one("#alias-confirm-detail", Static).content
+            )
+            await pilot.press("y")
+            await pilot.pause()
+            assert alias_service.list_aliases() == []
+
+    asyncio.run(_test())
+
+
+def test_edit_preserves_trailing_space_and_sends_only_modified_fields(
+    tmp_path: Path,
+) -> None:
+    """Trailing escaped Bash space is preserved and unchanged fields are omitted."""
+
+    async def _test() -> None:
+        alias_service = _make_alias_service(tmp_path)
+        trailing_cmd = "printf '%s' hello\\ "
+        app = _make_app(tmp_path, alias_service=alias_service)
+
+        async with app.run_test() as pilot:
+            # Create alias with escaped trailing space directly in form.
+            await pilot.press("f3", "n")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+            app.screen.query_one("#alias-name", Input).value = "greet_space"
+            app.screen.query_one("#alias-command", Input).value = trailing_cmd
+            await pilot.press("enter")
+            await pilot.pause()
+
+            assert isinstance(app.screen, AliasScreen)
+            saved = alias_service.get_alias("greet_space")
+            assert saved is not None
+            assert saved.command == trailing_cmd
+
+            # Open edit and save without modifying any field -> none sent, cmd intact.
             with patch.object(
-                app.service,
-                "execute_prepared",
-                side_effect=lambda prepared, *, confirmed=False: type(
-                    "_Outcome",
-                    (),
-                    {
-                        "result": slow_execute(prepared, confirmed=confirmed),
-                        "history_error": None,
-                    },
-                )(),
-            ):
-                await pilot.press("y")
-                assert await asyncio.to_thread(exe_started.wait, 2)
+                alias_service, "update_alias", wraps=alias_service.update_alias
+            ) as spy_update:
+                await pilot.press("e")
                 await pilot.pause()
-                assert _ui_state(app) == UIState.EXECUTING
-                await pilot.press("f3")
-                await pilot.pause()
-                assert not isinstance(app.screen, AliasScreen)
-                exe_release.set()
-                await app.workers.wait_for_complete()
+                assert isinstance(app.screen, AliasFormScreen)
+                await pilot.press("enter")
                 await pilot.pause()
 
-            assert _ui_state(app) == UIState.IDLE
+            assert spy_update.call_count == 1
+            _, kwargs = spy_update.call_args
+            assert kwargs["alias_name"] is None
+            assert kwargs["command"] is None
+            assert "description" not in kwargs
+            after_noop = alias_service.get_alias("greet_space")
+            assert after_noop is not None
+            assert after_noop.command == trailing_cmd
+
+            # Edit ONLY description -> alias_name and command stay None, cmd intact.
+            with patch.object(
+                alias_service, "update_alias", wraps=alias_service.update_alias
+            ) as spy_update2:
+                await pilot.press("e")
+                await pilot.pause()
+                assert isinstance(app.screen, AliasFormScreen)
+                app.screen.query_one("#alias-description", Input).value = "new note"
+                await pilot.press("enter")
+                await pilot.pause()
+
+            assert spy_update2.call_count == 1
+            _, kwargs2 = spy_update2.call_args
+            assert kwargs2["alias_name"] is None
+            assert kwargs2["command"] is None
+            assert kwargs2["description"] == "new note"
+            after_desc = alias_service.get_alias("greet_space")
+            assert after_desc is not None
+            assert after_desc.command == trailing_cmd
+            assert after_desc.description == "new note"
+
+    asyncio.run(_test())
+
+
+def test_multiline_paste_in_alias_form_reports_error_instead_of_truncating(
+    tmp_path: Path,
+) -> None:
+    """Pasting multi-line content errors immediately instead of saving line 1 only."""
+
+    async def _test() -> None:
+        alias_service = _make_alias_service(tmp_path)
+        app = _make_app(tmp_path, alias_service=alias_service)
+
+        async with app.run_test() as pilot:
+            await pilot.press("f3", "n")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+
+            name_input = app.screen.query_one("#alias-name", Input)
+            cmd_input = app.screen.query_one("#alias-command", Input)
+            err = app.screen.query_one("#alias-form-error", Static)
+
+            # Multi-line paste into #alias-name errors immediately and leaves it empty.
+            name_input.post_message(events.Paste("first_name\nsecond_name"))
+            await pilot.pause()
+            assert name_input.value == ""
+            assert err.display is True
+            assert MULTILINE_NAME_ERROR_MESSAGE in str(err.content)
+
+            # Type valid name, then paste two-line Bash command into #alias-command.
+            name_input.value = "multi_test"
+            cmd_input.focus()
+            await pilot.pause()
+            cmd_input.post_message(events.Paste("echo first\necho second"))
+            await pilot.pause()
+
+            assert cmd_input.value == ""
+            assert err.display is True
+            assert MULTILINE_COMMAND_ERROR_MESSAGE in str(err.content)
+
+            # Pressing Enter must NOT silently save "echo first".
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, AliasFormScreen)
+            assert alias_service.list_aliases() == []
+
+            # Single-line paste still works normally and saves cleanly.
+            cmd_input.post_message(events.Paste("echo single"))
+            await pilot.pause()
+            assert cmd_input.value == "echo single"
+            await pilot.press("enter")
+            await pilot.pause()
+
+            assert isinstance(app.screen, AliasScreen)
+            saved = alias_service.get_alias("multi_test")
+            assert saved is not None
+            assert saved.command == "echo single"
 
     asyncio.run(_test())
