@@ -25,16 +25,34 @@ from textual.widgets.option_list import Option
 from ezcli.application import CommandService, PreparedCommand
 from ezcli.context import format_shell_path
 from ezcli.domain.models import (
+    CommandAlias,
     ExecutionResult,
     ExecutionStatus,
     SafetyLevel,
 )
 from ezcli.plugins import handle_plugin_command
+from ezcli.safety import AliasService, AliasStore
 from ezcli.storage import (
     HistoryEntryView,
     HistoryRecord,
     HistoryService,
     StorageError,
+)
+from ezcli.tui.alias_screen import (
+    ALIAS_CREATED_MESSAGE,
+    ALIAS_DELETED_MESSAGE,
+    ALIAS_UPDATED_MESSAGE,
+    CHANGED_ALIAS_MESSAGE,
+    EMPTY_ALIASES_MESSAGE,
+    MALFORMED_ALIASES_MESSAGE,
+    MISSING_ALIAS_MESSAGE,
+    OVERWRITE_CONFIRM_MESSAGE,
+    AliasConfirmScreen,
+    AliasFormScreen,
+    AliasScreen,
+    format_alias_detail,
+    format_alias_row,
+    format_alias_storage_error,
 )
 from ezcli.tui.commands import SLASH_COMMANDS
 from ezcli.tui.history_screen import (
@@ -47,19 +65,33 @@ from ezcli.tui.history_screen import (
 )
 
 __all__ = [
+    "ALIAS_CREATED_MESSAGE",
+    "ALIAS_DELETED_MESSAGE",
+    "ALIAS_UPDATED_MESSAGE",
+    "AliasConfirmScreen",
+    "AliasFormScreen",
+    "AliasScreen",
+    "CHANGED_ALIAS_MESSAGE",
     "CommandOptionList",
     "CommandSelected",
     "ConfirmScreen",
+    "EMPTY_ALIASES_MESSAGE",
     "EMPTY_HISTORY_MESSAGE",
     "EZcliApp",
     "HistoryScreen",
+    "MALFORMED_ALIASES_MESSAGE",
+    "MISSING_ALIAS_MESSAGE",
     "MISSING_HISTORY_MESSAGE",
     "ModifyScreen",
     "NO_MATCH_HISTORY_MESSAGE",
     "OLLAMA_UNAVAILABLE_MESSAGE",
+    "OVERWRITE_CONFIRM_MESSAGE",
     "PromptSubmitted",
     "PromptTextArea",
     "UIState",
+    "format_alias_detail",
+    "format_alias_row",
+    "format_alias_storage_error",
     "format_history_detail",
     "format_history_row",
     "format_llm_error",
@@ -76,7 +108,7 @@ OLLAMA_UNAVAILABLE_MESSAGE = (
 )
 
 _DEFAULT_ACTIONS_HINT = (
-    "[E]xecute, [M]odify, [D]escribe, [A]bort | F2: Lịch sử | Ctrl+Q: Thoát"
+    "[E]xecute, [M]odify, [D]escribe, [A]bort | F2: Lịch sử | F3: Alias | Ctrl+Q: Thoát"
 )
 _BLOCKED_ACTIONS_HINT = "[D]escribe, [A]bort | Đã khóa thực thi và sửa (BLOCKED)"
 _BUSY_CANCELABLE_HINT = "Đang xử lý... [Esc]/[A] Hủy chờ | Ctrl+Q: Thoát"
@@ -266,6 +298,7 @@ class EZcliApp(App[None]):
     BINDINGS = [
         Binding("ctrl+q", "quit", "Quit", priority=True, show=False),
         Binding("f2", "open_history", "History", show=False),
+        Binding("f3", "open_aliases", "Aliases", show=False),
         Binding("e", "execute_action", "Execute"),
         Binding("m", "modify_action", "Modify"),
         Binding("d", "describe_action", "Describe"),
@@ -278,11 +311,15 @@ class EZcliApp(App[None]):
         *,
         service: CommandService | None = None,
         history_service: HistoryService | None = None,
+        alias_service: AliasService | None = None,
     ) -> None:
         super().__init__()
         self.service = service or CommandService()
         self.history_service = history_service or HistoryService(
             self.service.history_store
+        )
+        self.alias_service = alias_service or AliasService(
+            AliasStore(history_path=self.service.history_store.path)
         )
         self._state: UIState = UIState.IDLE
         self._request_id: int = 0
@@ -634,6 +671,43 @@ class EZcliApp(App[None]):
         self.query_one("#prompt", TextArea).load_text(record.prompt)
         self._show_result(prepared)
 
+    def action_open_aliases(self) -> None:
+        """Open the dedicated Alias management screen from IDLE or REVIEW."""
+        if self._is_busy() or self._is_modal_active():
+            return
+        command_list = get_command_list(self.screen)
+        if command_list is not None:
+            command_list.display = False
+        self.push_screen(
+            AliasScreen(self.alias_service),
+            self._on_alias_selected,
+        )
+
+    def _on_alias_selected(self, alias: CommandAlias | None) -> None:
+        """Reload a chosen alias into REVIEW or preserve the previous UI state."""
+        if alias is None:
+            if self._state == UIState.IDLE:
+                prompt_widget = self.query_one("#prompt", TextArea)
+                if not prompt_widget.disabled:
+                    prompt_widget.focus()
+            return
+
+        alias_prompt = f"alias:{alias.alias_name}"
+        self._next_request_id()
+        try:
+            prepared = self.service.prepare_existing_command(
+                alias.command,
+                prompt=alias_prompt,
+            )
+        except StorageError as exc:
+            self._show_safety_error(exc)
+            return
+
+        self._last_prompt = alias_prompt
+        self._state = UIState.REVIEW
+        self.query_one("#prompt", TextArea).load_text(alias_prompt)
+        self._show_result(prepared)
+
     def action_escape_action(self) -> None:
         """Handle Esc on the main screen without interrupting execution."""
         if self._state == UIState.EXECUTING or self._is_modal_active():
@@ -681,6 +755,12 @@ class EZcliApp(App[None]):
             prompt_widget = self.query_one("#prompt", TextArea)
             prompt_widget.load_text("")
             self.action_open_history()
+            return
+
+        if cleaned_prompt == "/alias":
+            prompt_widget = self.query_one("#prompt", TextArea)
+            prompt_widget.load_text("")
+            self.action_open_aliases()
             return
 
         if cleaned_prompt == "/plugin" or cleaned_prompt.startswith("/plugin "):

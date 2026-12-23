@@ -1,5 +1,6 @@
 SLASH_COMMANDS: dict[str, str] = {
     "/history": "Xem lịch sử các lệnh đã thực thi",
+    "/alias": "Quản lý alias câu lệnh",
     "/plugin": "Quản lý plugin",
 }
 
