@@ -150,7 +150,9 @@ Chạy: `python tests/validate_fixtures.py` từ thư mục gốc repo. Kết qu
 
 Fixture **FIFO 1000** không commit tệp 1000 bản ghi; HA-03 sinh trong test bằng hàm dựng `HistoryEntry` hợp lệ rồi thêm 1001 bản ghi.
 
-Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có `chmod` trong test HA-02, không biểu diễn được bằng tệp tĩnh).
+Tích hợp TC-05/06/08 (HA-05): `tests/test_history_integration.py` chạy luồng thật (LLM giả, Bash thật) qua `history.json` và màn hình Lịch sử. Ca `$SHELL` không đặt đang `xfail` cho tới khi D13 (§9) được chốt.
+
+Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có `chmod` trong test HA-02, không biểu diễn được bằng tệp tĩnh). Riêng quyền đọc của `HistoryService` đã có test ở HA-04.
 
 ## 9. Cần thống nhất (DoD của HA-01)
 
@@ -168,6 +170,7 @@ Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có 
 | D10 | Plugin (FR11 là stretch) | Giữ fixture và validator, không triển khai store trước 24/12 | Hào |
 | D11 | FIFO xóa bản ghi được alias tham chiếu: hai tệp, không có giao dịch | Ghi history trước, rồi đặt `source_history_id=null` ở alias. Nếu sập giữa chừng, lần đọc kế tiếp tự sửa tham chiếu treo thành `null` (đúng ý PA03 "alias vẫn hoạt động"). Ghi alias mới có tham chiếu treo vẫn bị từ chối | Hào, Hạnh |
 | D12 | Storage không biết rule nào là "mặc định" nên không tự bắt được việc tắt rule chặn mặc định (PA03 §4.2.2) | Catalog HANH-01 xuất danh sách `rule_id` mặc định cố định; `SafetyRuleStore` nhận danh sách đó và từ chối ghi khi rule trong danh sách có `is_enabled=false` (validator tham chiếu đã mô phỏng bằng `FIXTURE_DEFAULT_BLOCKED`) | Hạnh |
+| D13 | `context.current_shell` bắt buộc không rỗng (§2.1), nhưng `get_environment_context()` ghi `""` khi `$SHELL` không đặt (PowerShell, CMD): bản ghi bị từ chối `E_SCHEMA_INVALID` và không lưu được lịch sử | Dự phòng `/bin/bash` trong `get_environment_context()` (khớp `config.default_shell=bash`, D9); bỏ `xfail` ở `tests/test_history_integration.py` sau khi sửa | Hào (HAO-03/04) |
 
 ## 10. Triển khai HA-02
 
@@ -178,11 +181,12 @@ Gói `src/ezcli/storage/` (tên mới; nếu `dev` đã có module trùng tên t
 | `errors.py` | `StorageErrorCode` (9 mã §5), `StorageError` và 3 lớp con, `SchemaViolation` (validator ném, không mang đường dẫn) |
 | `validation.py` | `is_uuid4`, `is_int` (loại `bool`), `parse_timestamp` (bắt buộc múi giờ), `require_object`/`require_array`/`require_keys`, `violation` |
 | `paths.py` | `config_dir()`, `data_dir()`, `storage_path(tên)`, bảng `FILE_LOCATIONS`; `EZCLI_*` > `XDG_*` (giá trị tương đối bị bỏ qua) > mặc định |
-| `json_store.py` | `JsonStore.load / write / update / backup_once` |
+| `json_store.py` | `JsonStore.load / load_existing / write / update / backup_once` |
 | `config_store.py` | `SystemConfig`, `validate_config`, `ConfigStore.load / update / save` |
 
 - `ConfigStore.load()` tạo `config.json` mặc định ở lần chạy đầu (§4) và không bao giờ ghi khi tệp đã tồn tại.
 - `update(**changes)` chỉ cho sửa 7 trường (không gồm `config_id`, `updated_at`); tên trường lạ hoặc không được sửa ném `ValueError`; giá trị sai ném `StorageValidationError` và tệp không đổi. Trường lạ trong tệp được giữ nguyên. `updated_at` tự cập nhật theo đồng hồ (tiêm được khi test).
+- `JsonStore.load_existing(path, validate=)` đọc tệp và trả `None` nếu thiếu; không tạo, không ghi. `load()` dùng lại hàm này và chỉ khởi tạo từ `default_factory` khi nhận `None`. Đường đọc của `HistoryService` (§13) dùng hàm này.
 - Store của History/Alias/SafetyRule (HA-03, HANH-02/03) dùng lại `JsonStore` và `validation.py`, mỗi store tự viết `validate_*` cho tệp của mình.
 - **Chưa làm (có chủ đích):** khóa `flock` (D5); nối `ConfigStore` vào luồng chạy của ứng dụng (HAO-04). `llm/` hiện chưa đọc `config.json`.
 
@@ -257,3 +261,7 @@ Module `ezcli/storage/history_service.py` (dịch vụ) và `ezcli/storage/fuzzy
 | `create_history_service(store=None, history_path=None)` | Dịch vụ trên cùng `history.json` mà `HistoryRecorder` ghi |
 
 **Kiểu trả về là `HistoryRecord`, không phải `HistoryEntry` của domain.** `ui_contract.md` viết `HistoryEntry`, nhưng lớp domain chỉ có 6 trường (không có `history_id`, `stdout`, `stderr`, `working_directory`) mà `get_entry` và khung chi tiết cần. `HistoryRecord` là thực thể PA03 đầy đủ. Cần Dương xác nhận (và sửa chữ trong `ui_contract.md`). Nếu có chỗ chỉ cần 6 trường thì dùng `record_to_entry`.
+
+- **Chỉ đọc, không tạo tệp.** Dịch vụ đọc qua `HistoryStore.load_snapshot()` (dùng `JsonStore.load_existing()`): tệp chưa có thì trả `[]` và **không tạo** `history.json`, để lần đọc đầu không ghi đè bản ghi đầu tiên do tiến trình khác vừa ghi. Tệp hỏng hoặc định dạng cũ thì ném `StorageError` (`E_JSON_MALFORMED`, `E_SCHEMA_INVALID`...) và để nguyên tệp; UI hiện thông báo và cho `Esc` (ui_contract §2.2). `HistoryStore.load()` vẫn tạo `[]` khi tệp chưa tồn tại (§4) và chỉ dành cho đường ghi.
+- **Bộ nhớ đệm.** Dịch vụ giữ danh sách đã đọc khi tệp không đổi (kiểm bằng thời gian sửa, thời gian đổi metadata, quyền truy cập, kích thước, inode). Tệp đổi (`append` mới, FIFO hoặc `chmod`) thì tự nạp lại, nên thu hồi quyền đọc được báo là `E_PERMISSION_DENIED` thay vì trả dữ liệu cũ. Lần đọc lỗi không được lưu đệm.
+- **Tìm mờ.** Không phân biệt dấu và hoa thường (kể cả `đ`); mọi từ của truy vấn phải khớp; từ từ 4 ký tự trở lên chịu một lỗi gõ (đảo hai chữ cái tính là một). Điểm của một từ lấy **lần xuất hiện mạnh nhất** (`docker` trong `nodocker docker` tính là đầu từ). Điểm bằng nhau thì mới nhất trước.
