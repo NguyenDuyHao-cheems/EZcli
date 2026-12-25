@@ -115,3 +115,8 @@ Các điểm này gắn với mục *Mâu thuẫn cần chốt* trong [PA matrix
 3. Dùng một nguồn lịch sử duy nhất là `~/.local/share/ezcli/history.json` theo `PA04 TC-08`, bỏ `.ezcli_history.json` ở thư mục hiện tại.
 4. Nạp lệnh cũ từ History và Alias đều đi qua `prepare_existing_command` vào `REVIEW` (kiểm tra lại safety và xác nhận trước khi chạy, gắn `prompt` gốc với History và `alias:<tên>` với Alias) thay vì đổ câu lệnh Bash vào `#prompt` như câu chữ bước 7 của `PA02 UC02`.
 5. Chốt chữ ký các service ở Mục 3 (`ExecutionOutcome`, `prepare_existing_command`, `update_prepared_command`, `update_alias(..., overwrite=...)`, lỗi kết nối Ollama) và bộ phím tắt `Ctrl+Q`, `F2`/`/history`, `F3`/`/alias`.
+
+## 5. Kiểm thử E2E và demo (`DUONG-05`)
+
+- Bộ kiểm thử E2E/regression UI offline (`TC-01`, `TC-02`, `TC-04`, `TC-10` và luồng ghép `UC01`–`UC03` với `Bash` thật, `OllamaClient` patch `urlopen`): `tests/test_e2e_uc01.py`.
+- Kịch bản demo bàn phím cho toàn bộ luồng `UC01`–`UC03`: [demo_script.md](demo_script.md).
