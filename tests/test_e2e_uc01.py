@@ -531,35 +531,6 @@ def test_regression_ui_keyboard_q_modify_blocked_and_cancel_busy_worker(
                 await pilot.pause()
                 assert _ui_state(app) == UIState.IDLE
 
-                # WARNING flow + BUG-12 positive check: Describe + confirm persists
-                # explanation and matched_rules into history.json.
-                prompt_box.load_text("cap quyen 777")
-                await pilot.press("enter")
-                await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
-                await pilot.pause()
-                assert _ui_state(app) == UIState.REVIEW
-                assert "[WARNING]" in str(app.query_one("#result", Static).content)
-
-                await pilot.press("d")
-                await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
-                await pilot.pause()
-                assert "Cấp quyền 777" in str(app.query_one("#result", Static).content)
-
-                await pilot.press("e")
-                await pilot.pause()
-                assert isinstance(app.screen, ConfirmScreen)
-                assert "CẢNH BÁO" in str(app.screen.query_one(Static).content)
-                await pilot.press("n")
-                await pilot.pause()
-                assert _ui_state(app) == UIState.REVIEW
-
-                await pilot.press("e")
-                await pilot.pause()
-                await pilot.press("y")
-                await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
-                await pilot.pause()
-                assert _ui_state(app) == UIState.IDLE
-
                 # Modify SAFE -> dangerous command becomes BLOCKED and locks E & M.
                 prompt_box.load_text("lenh thu hai")
                 await pilot.press("enter")

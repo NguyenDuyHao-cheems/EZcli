@@ -310,7 +310,7 @@ def test_tc08_one_pa03_record_on_disk_and_read_back_after_restart(
     workdir.mkdir()
     (workdir / "alpha.txt").write_text("x", encoding="utf-8")
     monkeypatch.chdir(workdir)
-    monkeypatch.setenv("SHELL", "/bin/bash")  # see the xfail test below
+    monkeypatch.setenv("SHELL", "/bin/bash")
 
     # Steps 1-2: prompt -> SAFE command -> confirm -> real Bash.
     _run_ls_through_the_ui(_new_app("ls"))
@@ -379,14 +379,6 @@ def test_tc08_a_second_command_appends_to_the_same_file(
     _load_validator().check_history(data)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "BLOCKER (HAO-03/HAO-04): get_environment_context() records an empty "
-        "current_shell when $SHELL is unset (PowerShell/CMD), history.json then "
-        "rejects the record (E_SCHEMA_INVALID) and nothing is saved."
-    ),
-)
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs Bash")
 def test_tc08_record_is_saved_even_when_shell_env_is_unset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -400,3 +392,5 @@ def test_tc08_record_is_saved_even_when_shell_env_is_unset(
 
     data = json.loads(_history_path(tmp_path).read_text(encoding="utf-8"))
     assert len(data) == 1
+    assert data[0]["context"]["current_shell"] == "/bin/bash"
+    _load_validator().check_history(data)
