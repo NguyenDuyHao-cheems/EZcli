@@ -150,7 +150,7 @@ Chạy: `python tests/validate_fixtures.py` từ thư mục gốc repo. Kết qu
 
 Fixture **FIFO 1000** không commit tệp 1000 bản ghi; HA-03 sinh trong test bằng hàm dựng `HistoryEntry` hợp lệ rồi thêm 1001 bản ghi.
 
-Tích hợp TC-05/06/08 (HA-05): `tests/test_history_integration.py` chạy luồng thật (LLM giả, Bash thật) qua `history.json` và màn hình Lịch sử. Ca `$SHELL` không đặt đang `xfail` cho tới khi D13 (§9) được chốt.
+Tích hợp TC-05/06/08 (HA-05): `tests/test_history_integration.py` chạy luồng thật (LLM giả, Bash thật) qua `history.json` và màn hình Lịch sử. Ca `$SHELL` không đặt kiểm tra ngữ cảnh dự phòng `/bin/bash` và schema của bản ghi trên đĩa (D13 §9).
 
 Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có `chmod` trong test HA-02, không biểu diễn được bằng tệp tĩnh). Riêng quyền đọc của `HistoryService` đã có test ở HA-04.
 
@@ -170,7 +170,7 @@ Chưa phủ: lỗi quyền đọc/ghi và lỗi I/O (cần thư mục tạm có 
 | D10 | Plugin (FR11 là stretch) | Giữ fixture và validator, không triển khai store trước 24/12 | Hào |
 | D11 | FIFO xóa bản ghi được alias tham chiếu: hai tệp, không có giao dịch | Ghi history trước, rồi đặt `source_history_id=null` ở alias. Nếu sập giữa chừng, lần đọc kế tiếp tự sửa tham chiếu treo thành `null` (đúng ý PA03 "alias vẫn hoạt động"). Ghi alias mới có tham chiếu treo vẫn bị từ chối | Hào, Hạnh |
 | D12 | Storage không biết rule nào là "mặc định" nên không tự bắt được việc tắt rule chặn mặc định (PA03 §4.2.2) | Catalog HANH-01 xuất danh sách `rule_id` mặc định cố định; `SafetyRuleStore` nhận danh sách đó và từ chối ghi khi rule trong danh sách có `is_enabled=false` (validator tham chiếu đã mô phỏng bằng `FIXTURE_DEFAULT_BLOCKED`) | Hạnh |
-| D13 | `context.current_shell` bắt buộc không rỗng (§2.1), nhưng `get_environment_context()` ghi `""` khi `$SHELL` không đặt (PowerShell, CMD): bản ghi bị từ chối `E_SCHEMA_INVALID` và không lưu được lịch sử | Dự phòng `/bin/bash` trong `get_environment_context()` (khớp `config.default_shell=bash`, D9); bỏ `xfail` ở `tests/test_history_integration.py` sau khi sửa | Hào (HAO-03/04) |
+| D13 | `context.current_shell` bắt buộc không rỗng (§2.1), nhưng `get_environment_context()` ghi `""` khi `$SHELL` không đặt (PowerShell, CMD): bản ghi bị từ chối `E_SCHEMA_INVALID` và không lưu được lịch sử | HAO-05 triển khai dự phòng `/bin/bash` trong `get_environment_context()` (khớp `config.default_shell=bash`, D9), với ca hồi quy trong `tests/test_history_integration.py` | Hào (HAO-03/04) |
 
 ## 10. Triển khai HA-02
 

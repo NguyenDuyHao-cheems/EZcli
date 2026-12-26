@@ -1,95 +1,80 @@
 # EZcli
 
-EZcli is a user-friendly terminal interface for working with the command line, powered by a locally hosted AI model through Ollama.
-
-## Overview
-
-EZcli aims to help users generate and understand Bash commands from natural-language requests. It provides a terminal-based interface, checks generated commands for potential risks, and asks for confirmation before execution.
-
-## Planned Features
-
-- Generate Bash commands from natural-language input using a local AI model.
-- Collect relevant environment context.
-- Check commands for potential safety risks.
-- Display commands and explanations before execution.
-- Require user confirmation before executing commands.
-- Store command history locally.
-
-## Technology Stack
-
-- **Language:** Python 3.12+
-- **Package and environment management:** uv
-- **Terminal UI:** Textual
-- **CLI framework:** Typer
-- **Local AI runtime:** Ollama
-- **Testing:** pytest
-- **Code quality:** Ruff, mypy, pre-commit
+EZcli turns natural-language requests into Bash commands using a local Ollama
+model. The terminal interface shows the proposed command and its safety level,
+lets you inspect or edit it, and asks for confirmation before execution.
 
 ## Requirements
 
-- Python 3.12 or later
-- uv
-- Ollama
-- A compatible local model, planned to be `qwen2.5-coder:3b`
+- Linux and Bash
+- Python 3.12 or later and uv
+- Ollama with the local model `qwen2.5-coder:3b`
 
 ## Installation
-
-Clone the repository and enter its directory:
 
 ```bash
 git clone https://github.com/NguyenDuyHao-cheems/EZcli.git
 cd EZcli
+uv sync --locked
 ```
 
-Install the project and development dependencies:
+If Ollama is not already running, start it in another terminal with
+`ollama serve`. Install the model and launch the app from the directory where
+you want Bash commands to run:
 
 ```bash
-uv sync --group dev
-```
-
-Ensure Ollama is installed and the required model is available before using AI-powered features.
-
-## LLM Debug Logs
-
-EZcli writes one formatted JSON record per Ollama request to
-`logs/llm-debug.json`. The record includes the operation, prompts sent to the
-model, response or error, model name, and request latency. This helps compare
-the prompt with the model response while investigating generation behavior.
-
-The `logs/` directory is ignored by Git and must not be committed. The log is
-created when an `OllamaClient` request is made. Because prompts can contain
-local paths or other sensitive information, share the log only after reviewing
-its contents.
-
-## Usage
-
-Launch EZcli with:
-
-```bash
+ollama pull qwen2.5-coder:3b
 uv run ezcli
 ```
 
-The interactive interface and AI-powered workflow are under development. Usage instructions will be updated as features become available.
+When launching outside the checkout, use
+`uv run --project /path/to/EZcli ezcli`.
 
-## Project Documentation
+## Keyboard controls
 
-See the [`docs/`](docs/) directory for the project plan and software requirements.
+| Action | Keys |
+| --- | --- |
+| Generate a command | Type a request and press `Enter` |
+| Explain or modify the proposed command | `D` or `M` from the review screen |
+| Request execution | `E`, then `Y` to confirm or `N` to return to review |
+| Cancel a proposed command | `A` or `Esc` |
+| Open history and search past commands | `F2` or `/history` |
+| Manage aliases | `F3` or `/alias` |
+| Quit | `Ctrl+Q` |
+
+In history or aliases, select an entry and press `Enter` to load its command
+into review. Review commands carefully before approving them. Commands
+classified as `BLOCKED` cannot be executed through EZcli.
+
+If Ollama is unavailable, check that the local service is running at
+`http://localhost:11434` and that the model appears in `ollama list`. Retry
+the same request in EZcli after the service is available.
+
+## Local data
+
+- History is stored in `${XDG_DATA_HOME:-~/.local/share}/ezcli/history.json`.
+- Aliases are stored in `${XDG_CONFIG_HOME:-~/.config}/ezcli/aliases.json`.
+- Set `EZCLI_DATA_DIR` and `EZCLI_CONFIG_DIR` to use separate directories for
+  a demo or test session.
+
+Ollama requests are logged locally in `logs/llm-debug.json` under the working
+directory. The debug log can include prompts, local paths, model output and
+errors. Review its contents before sharing it.
 
 ## Development
 
-Run code-quality checks with:
-
 ```bash
+uv sync --locked --group dev
 uv run ruff check .
 uv run ruff format --check .
+uv run pytest --cov=ezcli --cov-report=term-missing
 uv run mypy
-uv run pre-commit run --all-files
+uv build --no-sources
 ```
 
-## Safety
-
-EZcli is designed to check generated commands and require confirmation before execution. Safety checks cannot guarantee that every dangerous command will be detected. Review commands carefully before approving their execution.
+See the [keyboard demo](docs/plan/demo_script.md) and
+[implementation plan](docs/plan/implement_plan.md).
 
 ## License
 
-See [LICENSE](LICENSE) for license information.
+See [LICENSE](LICENSE).

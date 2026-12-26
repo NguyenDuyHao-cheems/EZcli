@@ -148,7 +148,7 @@ def get_environment_context() -> EnvironmentContext:
     return EnvironmentContext(
         context_id=str(uuid4()),
         working_directory=str(directory) if directory.is_absolute() else "",
-        current_shell=basic["shell"],
+        current_shell=basic["shell"] or "/bin/bash",
         os_distribution=_get_os_distribution(basic["operating_system"]),
         git_branch=_get_git_branch(directory) if directory.is_absolute() else None,
         captured_at=captured_at,
